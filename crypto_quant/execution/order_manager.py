@@ -1,6 +1,7 @@
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from exchange.base import Order, OrderSide, OrderType, OrderStatus, MarketType
 from exchange.ccxt_connector import ExchangeFactory
@@ -8,6 +9,30 @@ from strategy.base import Signal, SignalType
 from risk.manager import RiskManager, RiskCheckResult
 from data.storage import DataStorage
 from utils.logger import logger
+from utils.structured_logging import structured_logger
+
+
+@dataclass
+class OrderResult:
+    """Result of an order execution attempt."""
+    success: bool
+    order_id: Optional[str] = None
+    error: Optional[str] = None
+    order: Optional[Order] = None
+    trade: Optional["ExecutedTrade"] = None
+
+    @classmethod
+    def success_result(cls, order: Order, trade: "ExecutedTrade") -> "OrderResult":
+        return cls(
+            success=True,
+            order_id=order.id,
+            order=order,
+            trade=trade,
+        )
+
+    @classmethod
+    def failure(cls, error: str) -> "OrderResult":
+        return cls(success=False, error=error)
 
 
 @dataclass
@@ -28,33 +53,33 @@ class OrderManager:
         self.dry_run = dry_run
         self.market_type = market_type
 
-        self._open_orders = {}
-        self._trade_history = []
+        self._open_orders: dict[str, Order] = {}
+        self._trade_history = deque(maxlen=50000)
         self._connector = None
 
     @property
-    def connector(self):
+    def connector(self) -> Any:
         if self._connector is None:
             self._connector = ExchangeFactory.create(self.exchange_id, self.market_type)
         return self._connector
 
-    def execute_signal(self, signal: Signal, equity: float) -> Optional[ExecutedTrade]:
+    def execute_signal(self, signal: Signal, equity: float) -> OrderResult:
         if signal.signal_type == SignalType.HOLD:
-            return None
+            return OrderResult.failure("Signal type is HOLD")
 
         risk_check = self.risk_manager.check_signal(signal, equity)
         if not risk_check.approved:
             logger.warning(f"Signal rejected by risk manager: {risk_check.reason}")
-            return None
+            return OrderResult.failure(f"Risk rejected: {risk_check.reason}")
 
         order_side = self._signal_to_order_side(signal)
         if order_side is None:
-            return None
+            return OrderResult.failure(f"Unknown signal type: {signal.signal_type}")
 
         amount = signal.amount or risk_check.adjusted_amount
         if not amount or amount <= 0:
             logger.warning("No valid amount for order")
-            return None
+            return OrderResult.failure("No valid amount for order")
 
         order_type = signal.order_type
         price = signal.price if order_type == OrderType.LIMIT else None
@@ -91,8 +116,9 @@ class OrderManager:
                     params=params if params else None,
                 )
             except Exception as e:
-                logger.error(f"Order execution failed: {e}")
-                return None
+                error_msg = f"Order execution failed: {e}"
+                logger.error(error_msg)
+                return OrderResult.failure(error_msg)
 
         trade = ExecutedTrade(
             order=order,
@@ -100,6 +126,18 @@ class OrderManager:
             risk_check=risk_check,
         )
         self._trade_history.append(trade)
+
+        structured_logger.log_trade(
+            trade_id=order.id,
+            action="executed",
+            symbol=signal.symbol,
+            side=order_side.value,
+            amount=amount,
+            price=signal.price,
+            pnl=None,
+            dry_run=self.dry_run,
+            risk_level=risk_check.risk_level,
+        )
 
         if order.status in (OrderStatus.OPEN, OrderStatus.PENDING):
             self._open_orders[order.id] = order
@@ -120,9 +158,9 @@ class OrderManager:
             f"Trade executed: {order_side.value} {amount} {signal.symbol} @ {signal.price:.2f} "
             f"| Risk: {risk_check.risk_level} | {'DRY RUN' if self.dry_run else 'LIVE'}"
         )
-        return trade
+        return OrderResult.success_result(order, trade)
 
-    def cancel_open_orders(self, symbol: str = None) -> list:
+    def cancel_open_orders(self, symbol: Optional[str] = None) -> list[Order]:
         canceled = []
         orders_to_cancel = list(self._open_orders.items())
 
@@ -146,7 +184,7 @@ class OrderManager:
 
         return canceled
 
-    def sync_open_orders(self, symbol: str = None):
+    def sync_open_orders(self, symbol: Optional[str] = None) -> None:
         if self.dry_run:
             return
         try:
@@ -156,10 +194,10 @@ class OrderManager:
         except Exception as e:
             logger.error(f"Failed to sync open orders: {e}")
 
-    def get_open_orders(self) -> list:
+    def get_open_orders(self) -> list[Order]:
         return list(self._open_orders.values())
 
-    def get_trade_history(self) -> list:
+    def get_trade_history(self) -> list[ExecutedTrade]:
         return self._trade_history
 
     @staticmethod

@@ -92,19 +92,25 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
+import type { CompareResponse } from '@shared/types';
 
-const chartData = ref<any>(null);
+const chartData = ref<CompareResponse | null>(null);
 const loading = ref(true);
+const abortController = new AbortController();
+
+onUnmounted(() => {
+  abortController.abort();
+});
 
 onMounted(async () => {
   try {
-    const res = await chartApi.getCompare() as any;
-    chartData.value = res.data;
+    const res = await chartApi.getCompare({}, abortController.signal);
+    chartData.value = res.data as CompareResponse;
   } catch (e) {
     console.error(e);
     chartData.value = null;

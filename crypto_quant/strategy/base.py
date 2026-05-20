@@ -1,12 +1,30 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, Dict, Any, Union
+from typing import Optional, Dict, Any, Union, TypedDict
 
 import pandas as pd
 import numpy as np
 
 from exchange.base import OrderSide, OrderType
+from utils.structured_logging import structured_logger
+
+
+class StrategyParams(TypedDict, total=False):
+    """TypedDict for strategy configuration parameters."""
+    symbol: str
+    timeframe: str
+    capital: float
+    risk_pct: float
+
+
+class StrategyInfo(TypedDict):
+    """TypedDict for strategy metadata."""
+    name: str
+    params: Dict[str, Any]
+    position_side: Optional[str]
+    position_size: float
+from config.constants import TradingConstants
 
 
 class SignalType(Enum):
@@ -41,6 +59,17 @@ class StrategyState:
 
 
 class BaseStrategy(ABC):
+    strategy_id: str = ""
+    display_name: str = ""
+
+    def __init_subclass__(cls, strategy_id: str = None, display_name: str = None, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if strategy_id:
+            from strategy.registry import StrategyRegistry
+            cls.strategy_id = strategy_id
+            cls.display_name = display_name or cls.__name__
+            StrategyRegistry.register(strategy_id, cls, display_name or cls.__name__)
+
     def __init__(self, name: str, params: Optional[Dict[str, Any]] = None):
         self.name = name
         self.params = params or {}
@@ -70,12 +99,37 @@ class BaseStrategy(ABC):
     def generate_signal(self, data: pd.DataFrame) -> Signal:
         pass
 
+    def on_start(self) -> None:
+        """Called when strategy starts. Override in subclass."""
+        pass
+
+    def on_stop(self) -> None:
+        """Called when strategy stops. Override in subclass."""
+        pass
+
+    def on_bar(self, data: pd.DataFrame) -> None:
+        """Called on each new bar. Override in subclass for custom bar logic."""
+        pass
+
     def on_tick(self, data: pd.DataFrame) -> Optional[Signal]:
         self._data = data
         data_with_indicators = self.calculate_indicators(data)
         signal = self.generate_signal(data_with_indicators)
         if signal and signal.timestamp is None and not data.empty:
             signal.timestamp = data.index[-1]
+        if signal and signal.signal_type != SignalType.HOLD:
+            structured_logger.log_trade(
+                trade_id=f"signal_{self.strategy_id}_{id(signal)}",
+                action="generated",
+                symbol=signal.symbol,
+                side=signal.signal_type.value,
+                amount=signal.amount or 0,
+                price=signal.price,
+                pnl=None,
+                strategy=self.strategy_id,
+                confidence=signal.confidence,
+                reason=signal.reason,
+            )
         return signal
 
     def on_tick_with_index(self, idx: int) -> Optional[Signal]:
@@ -93,10 +147,27 @@ class BaseStrategy(ABC):
         self._data = None
         self.indicators = None
 
-    def info(self) -> Dict[str, Any]:
+    def info(self) -> StrategyInfo:
         return {
             "name": self.name,
             "params": self.params,
             "position_side": self.state.position_side,
             "position_size": self.state.position_size,
         }
+
+    # ------------------------------------------------------------------
+    # Helper methods to reduce boilerplate in subclasses
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _check_insufficient_data(data: pd.DataFrame, min_bars: int) -> bool:
+        """Return ``True`` when *data* has fewer than *min_bars* rows."""
+        return len(data) < min_bars
+
+    def _resolve_symbol(self) -> str:
+        """Get the trading symbol from params, falling back to the default."""
+        return self.params.get("symbol", TradingConstants.DEFAULT_SYMBOL)
+
+    def _default_hold_signal(self, symbol: str = "", price: float = 0) -> Signal:
+        """Create a standard HOLD signal."""
+        return Signal(signal_type=SignalType.HOLD, symbol=symbol, price=price)

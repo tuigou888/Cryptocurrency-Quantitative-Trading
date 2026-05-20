@@ -1,7 +1,10 @@
 <template>
   <div class="metric-card" :class="[borderClass, { 'has-delta': delta !== undefined && delta !== 0 }]">
     <div class="metric-label">{{ label }}</div>
-    <div :class="['metric-value', valueClass]" v-html="formattedValue"></div>
+    <div :class="['metric-value', valueClass]">
+      <span class="metric-value-text">{{ displayValue }}</span>
+      <span v-if="displayUnit" class="unit">{{ displayUnit }}</span>
+    </div>
     <div v-if="delta !== undefined && delta !== 0" :class="['metric-delta', deltaClass]">
       <Icons :name="delta > 0 ? 'arrow-up' : 'arrow-down'" :size="14" class="metric-delta-icon" />
       <span>{{ Math.abs(delta).toFixed(2) }}%</span>
@@ -31,7 +34,7 @@ const props = withDefaults(defineProps<{
   decimals: 2,
 });
 
-const formattedValue = computed(() => {
+const displayValue = computed(() => {
   if (props.value == null || props.value === '') return '--';
   if (typeof props.value === 'string') return props.value;
 
@@ -47,13 +50,17 @@ const formattedValue = computed(() => {
       return fmt.format(num);
     }
     case 'percent':
-      return `${num.toFixed(props.decimals)}<span class="unit">%</span>`;
+      return num.toFixed(props.decimals);
     default:
       return new Intl.NumberFormat('en-US', {
         minimumFractionDigits: 0,
         maximumFractionDigits: 6,
       }).format(num);
   }
+});
+
+const displayUnit = computed(() => {
+  return props.type === 'percent' ? '%' : '';
 });
 
 const valueClass = computed(() => {

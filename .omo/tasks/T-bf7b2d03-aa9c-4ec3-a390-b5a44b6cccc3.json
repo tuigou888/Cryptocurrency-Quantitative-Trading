@@ -1,0 +1,14 @@
+{
+  "id": "T-bf7b2d03-aa9c-4ec3-a390-b5a44b6cccc3",
+  "subject": "Run verification and lsp_diagnostics",
+  "description": "Run the verification script and check all changed files",
+  "status": "completed",
+  "activeForm": "Running verification",
+  "blocks": [],
+  "blockedBy": [
+    "T-4b7c7758-c16d-4bc4-84c3-9e0c99391d91",
+    "T-8f55318a-5e54-4f8e-9092-f717c361cd86",
+    "T-36d2c1f7-2e66-4c69-9b88-6780258a7864"
+  ],
+  "threadID": "ses_1cac2dc76ffe5I2EJBcTu7VlOy"
+}

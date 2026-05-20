@@ -1,0 +1,10 @@
+{
+  "id": "T-e91c7381-5fbe-411d-abda-8a0cd1339517",
+  "subject": "P3-3: Fix Bare list/dict to Generic Types",
+  "description": "Replace bare list/dict with list[X]/dict[K,V] in backtest/engine.py, exchange/base.py, execution/order_manager.py, portfolio/tracker.py, data/storage.py",
+  "status": "completed",
+  "activeForm": "Fixing P3-3: Replacing bare list/dict with generic types",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c500960affeMWy7Qj7QEnWh6N"
+}

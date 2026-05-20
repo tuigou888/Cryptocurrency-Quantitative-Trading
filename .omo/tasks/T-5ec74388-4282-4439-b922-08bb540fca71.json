@@ -1,0 +1,9 @@
+{
+  "id": "T-5ec74388-4282-4439-b922-08bb540fca71",
+  "subject": "P2-14: Consolidate CCXT exchange creation logic",
+  "description": "Create exchange/factory.py with create_exchange_instance. Update ccxt_connector.py and config_manager.py.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50108efffe6rCEl2hDZ4Er3s"
+}

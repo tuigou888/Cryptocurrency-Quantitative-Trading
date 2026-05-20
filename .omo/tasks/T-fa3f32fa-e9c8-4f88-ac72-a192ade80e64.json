@@ -1,0 +1,10 @@
+{
+  "id": "T-fa3f32fa-e9c8-4f88-ac72-a192ade80e64",
+  "subject": "P1-4: Fix EventBus Memory Leak (Bound Method Unsubscribe)",
+  "description": "Use weakref for bound method handlers, fix unsubscribe, add handler_count debug method, add warning if >100 handlers.",
+  "status": "completed",
+  "activeForm": "Fixing EventBus memory leak",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503569affeigNFjtOphh8yMJ"
+}

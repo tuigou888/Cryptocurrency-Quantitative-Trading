@@ -1,0 +1,10 @@
+{
+  "id": "T-3ef5128b-0825-4165-8edf-b257188fc153",
+  "subject": "P1-12: Activate StructuredLogger for audit trail",
+  "description": "Add structured logging to ccxt_connector (order create/cancel), order_manager (signal execution), risk manager (rejections), exchanges route (API key changes), strategy base (signal generation). Ensure audit log file is created and rotated",
+  "status": "completed",
+  "activeForm": "Activating StructuredLogger for audit trail",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5028581ffe4nOShWJFLoHrK7"
+}

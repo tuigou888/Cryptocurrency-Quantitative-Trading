@@ -1,0 +1,9 @@
+{
+  "id": "T-405de0c8-2409-4131-ab19-bcc690905b96",
+  "subject": "P0-2: API Key Encryption at Rest",
+  "description": "Create utils/crypto.py with Fernet encryption. Modify exchange/config_manager.py to encrypt/decrypt api_key, secret, password fields. Mask keys in list_exchange_configs.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503cb43ffetJIPpjHhRtkY5o"
+}

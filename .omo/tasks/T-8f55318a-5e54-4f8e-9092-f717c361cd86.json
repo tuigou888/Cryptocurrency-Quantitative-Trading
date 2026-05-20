@@ -1,0 +1,12 @@
+{
+  "id": "T-8f55318a-5e54-4f8e-9092-f717c361cd86",
+  "subject": "Update dashboard/common.py to use StrategyRegistry",
+  "description": "Remove STRATEGY_MAP, use StrategyRegistry.get_info() and list_all()",
+  "status": "completed",
+  "activeForm": "Updating common.py",
+  "blocks": [],
+  "blockedBy": [
+    "T-4f66b0aa-4695-40b8-b49a-18d1f78302fa"
+  ],
+  "threadID": "ses_1cac2dc76ffe5I2EJBcTu7VlOy"
+}

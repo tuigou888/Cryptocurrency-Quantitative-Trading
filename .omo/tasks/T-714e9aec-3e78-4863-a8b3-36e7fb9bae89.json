@@ -1,0 +1,10 @@
+{
+  "id": "T-714e9aec-3e78-4863-a8b3-36e7fb9bae89",
+  "subject": "P1-11: Add error handling to DataStorage SQLite/File I/O",
+  "description": "Wrap _do_save_ohlcv_sqlite, _save_ohlcv_csv, _load_ohlcv_sqlite, save_trade in try/except. Add StorageError, retry logic, is_healthy method",
+  "status": "completed",
+  "activeForm": "Adding error handling to DataStorage",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5028581ffe4nOShWJFLoHrK7"
+}

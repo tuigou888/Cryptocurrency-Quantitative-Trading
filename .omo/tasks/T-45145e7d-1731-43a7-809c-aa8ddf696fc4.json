@@ -1,0 +1,10 @@
+{
+  "id": "T-45145e7d-1731-43a7-809c-aa8ddf696fc4",
+  "subject": "P2-A: v1 API result caching",
+  "description": "P2-18: v1 API no result caching. Add cache to chart_api.py endpoints. Cache BacktestResult per (strategy_id, days, capital) tuple with TTL. QA: Second API call returns cached result instantly.",
+  "status": "pending",
+  "activeForm": "Adding v1 API result caching",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

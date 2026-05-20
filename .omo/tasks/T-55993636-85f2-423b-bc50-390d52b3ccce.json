@@ -1,0 +1,9 @@
+{
+  "id": "T-55993636-85f2-423b-bc50-390d52b3ccce",
+  "subject": "Update ExchangePage.vue with AbortController",
+  "description": "Add AbortController lifecycle to ExchangePage",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab600ceffeubgneO7sMadlCm"
+}

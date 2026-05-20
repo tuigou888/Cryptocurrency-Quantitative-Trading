@@ -1,0 +1,9 @@
+{
+  "id": "T-700f11ff-89bd-4e3a-9b71-b98a8328f9c4",
+  "subject": "P2-13: Consolidate trade-to-dict serialization",
+  "description": "Add trade_to_dict function to dashboard/constants.py. Update route files to use it.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50108efffe6rCEl2hDZ4Er3s"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "T-648258fb-fae9-4642-bd20-97f5fe81a96e",
+  "subject": "Verify frontend build",
+  "description": "Run npm run build to verify no errors",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab600ceffeubgneO7sMadlCm"
+}

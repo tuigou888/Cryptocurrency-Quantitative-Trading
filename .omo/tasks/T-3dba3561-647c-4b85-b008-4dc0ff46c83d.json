@@ -1,0 +1,10 @@
+{
+  "id": "T-3dba3561-647c-4b85-b008-4dc0ff46c83d",
+  "subject": "P3-10: Add Type Check Script to package.json",
+  "description": "Add type-check and lint:fix scripts to frontend/package.json",
+  "status": "completed",
+  "activeForm": "Adding type-check and lint:fix scripts",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c4ffffc0ffejOwCI0sempbEPR"
+}

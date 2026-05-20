@@ -5,7 +5,9 @@ from typing import Optional, Dict, Any
 from strategy.base import Signal, SignalType
 from utils.logger import logger
 from utils.validators import validate_positive, validate_non_negative
+from utils.structured_logging import structured_logger
 from config.constants import RiskConstants
+from risk.checks import check_stop_loss as _check_stop_loss, check_take_profit as _check_take_profit
 
 
 @dataclass
@@ -13,6 +15,8 @@ class RiskCheckResult:
     approved: bool
     risk_level: str = "low"
     adjusted_amount: Optional[float] = None
+    suggested_stop_loss: Optional[float] = None
+    suggested_take_profit: Optional[float] = None
     risk_message: Optional[str] = None
     reason: Optional[str] = None
 
@@ -38,7 +42,7 @@ class RiskManager:
         self._open_orders_count = 0
         self._total_exposure = 0.0
 
-    def update_equity(self, equity: float):
+    def update_equity(self, equity: float) -> None:
         self._current_equity = equity
         if equity > self._peak_equity:
             self._peak_equity = equity
@@ -49,13 +53,13 @@ class RiskManager:
             self._daily_start_equity = equity
             self._daily_reset_time = now
 
-    def update_pnl(self, pnl: float):
+    def update_pnl(self, pnl: float) -> None:
         self._daily_pnl += pnl
 
-    def update_open_orders(self, count: int):
+    def update_open_orders(self, count: int) -> None:
         self._open_orders_count = count
 
-    def update_exposure(self, exposure: float):
+    def update_exposure(self, exposure: float) -> None:
         self._total_exposure = exposure
 
     def check_signal(self, signal: Signal, equity: float) -> RiskCheckResult:
@@ -65,10 +69,33 @@ class RiskManager:
         self.update_equity(equity)
 
         if equity <= 0:
+            structured_logger.audit(
+                action="risk_rejected",
+                entity="signal",
+                entity_id=f"{signal.signal_type.value}_{signal.symbol}",
+                details={
+                    "reason": "No equity available",
+                    "signal_type": signal.signal_type.value,
+                    "symbol": signal.symbol,
+                    "equity": equity,
+                },
+            )
             return RiskCheckResult(approved=False, reason="No equity available", risk_level="critical")
 
         daily_loss_limit = self._daily_start_equity * self.max_daily_loss_pct
         if self._daily_pnl < -daily_loss_limit:
+            structured_logger.audit(
+                action="risk_rejected",
+                entity="signal",
+                entity_id=f"{signal.signal_type.value}_{signal.symbol}",
+                details={
+                    "reason": "daily_loss_limit",
+                    "daily_pnl": self._daily_pnl,
+                    "limit": -daily_loss_limit,
+                    "signal_type": signal.signal_type.value,
+                    "symbol": signal.symbol,
+                },
+            )
             return RiskCheckResult(
                 approved=False,
                 reason=f"Daily loss limit reached: {self._daily_pnl:.2f} < -{daily_loss_limit:.2f}",
@@ -78,6 +105,18 @@ class RiskManager:
         if self._peak_equity > 0:
             drawdown = (self._peak_equity - self._current_equity) / self._peak_equity
             if drawdown > self.max_drawdown_pct:
+                structured_logger.audit(
+                    action="risk_rejected",
+                    entity="signal",
+                    entity_id=f"{signal.signal_type.value}_{signal.symbol}",
+                    details={
+                        "reason": "max_drawdown",
+                        "drawdown": drawdown,
+                        "limit": self.max_drawdown_pct,
+                        "signal_type": signal.signal_type.value,
+                        "symbol": signal.symbol,
+                    },
+                )
                 return RiskCheckResult(
                     approved=False,
                     reason=f"Max drawdown exceeded: {drawdown:.2%} > {self.max_drawdown_pct:.2%}",
@@ -85,6 +124,18 @@ class RiskManager:
                 )
 
         if self._open_orders_count >= self.max_open_orders:
+            structured_logger.audit(
+                action="risk_rejected",
+                entity="signal",
+                entity_id=f"{signal.signal_type.value}_{signal.symbol}",
+                details={
+                    "reason": "max_open_orders",
+                    "current": self._open_orders_count,
+                    "limit": self.max_open_orders,
+                    "signal_type": signal.signal_type.value,
+                    "symbol": signal.symbol,
+                },
+            )
             return RiskCheckResult(
                 approved=False,
                 reason=f"Max open orders reached: {self._open_orders_count}/{self.max_open_orders}",
@@ -105,16 +156,32 @@ class RiskManager:
 
             total_exposure_pct = (self._total_exposure + position_value) / equity if equity > 0 else 1
             if total_exposure_pct > self.max_total_exposure_pct:
+                structured_logger.audit(
+                    action="risk_rejected",
+                    entity="signal",
+                    entity_id=f"{signal.signal_type.value}_{signal.symbol}",
+                    details={
+                        "reason": "max_total_exposure",
+                        "exposure_pct": total_exposure_pct,
+                        "limit": self.max_total_exposure_pct,
+                        "signal_type": signal.signal_type.value,
+                        "symbol": signal.symbol,
+                    },
+                )
                 return RiskCheckResult(
                     approved=False,
                     reason=f"Total exposure would exceed limit: {total_exposure_pct:.2%} > {self.max_total_exposure_pct:.2%}",
                     risk_level="high",
                 )
 
+        suggested_stop_loss = None
+        suggested_take_profit = None
         if signal.stop_loss is None and signal.signal_type == SignalType.BUY:
             signal.stop_loss = signal.price * (1 - self.stop_loss_pct)
+            suggested_stop_loss = signal.stop_loss
         if signal.take_profit is None and signal.signal_type == SignalType.BUY:
             signal.take_profit = signal.price * (1 + self.take_profit_pct)
+            suggested_take_profit = signal.take_profit
 
         risk_level = "low"
         if self._daily_pnl < 0:
@@ -127,28 +194,18 @@ class RiskManager:
             approved=True,
             reason="Signal approved",
             adjusted_amount=signal.amount,
+            suggested_stop_loss=suggested_stop_loss,
+            suggested_take_profit=suggested_take_profit,
             risk_level=risk_level,
         )
 
     def check_stop_loss(self, entry_price: float, current_price: float, side: str) -> bool:
-        if side == "long":
-            loss_pct = (entry_price - current_price) / entry_price
-            return loss_pct >= self.stop_loss_pct
-        elif side == "short":
-            loss_pct = (current_price - entry_price) / entry_price
-            return loss_pct >= self.stop_loss_pct
-        return False
+        return _check_stop_loss(entry_price, current_price, side, self.stop_loss_pct)
 
     def check_take_profit(self, entry_price: float, current_price: float, side: str) -> bool:
-        if side == "long":
-            profit_pct = (current_price - entry_price) / entry_price
-            return profit_pct >= self.take_profit_pct
-        elif side == "short":
-            profit_pct = (entry_price - current_price) / entry_price
-            return profit_pct >= self.take_profit_pct
-        return False
+        return _check_take_profit(entry_price, current_price, side, self.take_profit_pct)
 
-    def get_status(self) -> dict:
+    def get_status(self) -> dict[str, Any]:
         return {
             "current_equity": self._current_equity,
             "peak_equity": self._peak_equity,

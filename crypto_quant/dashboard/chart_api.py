@@ -1,8 +1,3 @@
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import logging
 from flask import Blueprint, jsonify, request
 
@@ -18,10 +13,23 @@ from dashboard.chart_service import (
     _lttb_downsample,
 )
 from dashboard.common import run_backtest, fetch_real_market_data, generate_sample_data
+from dashboard.cache import chart_cache, backtest_cache
+from dashboard.validators import (
+    ValidationError,
+    validate_int_param,
+    validate_float_param,
+    validate_string_param,
+)
+from config.constants import TradingConstants
 
 logger = logging.getLogger(__name__)
 
 chart_bp = Blueprint("chart_v1", __name__, url_prefix="/api/v1/charts")
+
+
+@chart_bp.errorhandler(ValidationError)
+def handle_validation_error(error):
+    return jsonify({"code": 400, "error": error.message, "field": error.field}), 400
 
 
 @chart_bp.route("/equity_curve")
@@ -31,7 +39,17 @@ def api_equity_curve():
     capital = int(request.args.get("capital", 10000))
     downsample = int(request.args.get("downsample", 0))
 
-    result, _ = run_backtest(strategy_id, days, capital)
+    # Check backtest result cache first
+    result = backtest_cache.get(strategy_id, days, capital)
+    if result is None:
+        result, _ = run_backtest(strategy_id, days, capital)
+        backtest_cache.set(strategy_id, days, capital, result)
+
+    cache_key = f"equity_curve:{strategy_id}:{days}:{capital}:{downsample}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
+
     data = build_equity_curve(result, initial_capital=capital)
 
     if downsample > 0 and data["data"]["series"]:
@@ -44,6 +62,7 @@ def api_equity_curve():
                 if s == data["data"]["series"][0]:
                     data["data"]["x_axis"]["data"] = new_x
 
+    chart_cache.set(cache_key, data)
     return jsonify(data)
 
 
@@ -53,8 +72,19 @@ def api_drawdown():
     days = int(request.args.get("days", 60))
     capital = int(request.args.get("capital", 10000))
 
-    result, _ = run_backtest(strategy_id, days, capital)
-    return jsonify(build_drawdown(result))
+    result = backtest_cache.get(strategy_id, days, capital)
+    if result is None:
+        result, _ = run_backtest(strategy_id, days, capital)
+        backtest_cache.set(strategy_id, days, capital, result)
+
+    cache_key = f"drawdown:{strategy_id}:{days}:{capital}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
+
+    response = build_drawdown(result)
+    chart_cache.set(cache_key, response)
+    return jsonify(response)
 
 
 @chart_bp.route("/monthly_heatmap")
@@ -63,8 +93,19 @@ def api_monthly_heatmap():
     days = int(request.args.get("days", 60))
     capital = int(request.args.get("capital", 10000))
 
-    result, _ = run_backtest(strategy_id, days, capital)
-    return jsonify(build_monthly_returns_heatmap(result))
+    result = backtest_cache.get(strategy_id, days, capital)
+    if result is None:
+        result, _ = run_backtest(strategy_id, days, capital)
+        backtest_cache.set(strategy_id, days, capital, result)
+
+    cache_key = f"monthly_heatmap:{strategy_id}:{days}:{capital}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
+
+    response = build_monthly_returns_heatmap(result)
+    chart_cache.set(cache_key, response)
+    return jsonify(response)
 
 
 @chart_bp.route("/pnl_distribution")
@@ -73,8 +114,19 @@ def api_pnl_distribution():
     days = int(request.args.get("days", 60))
     capital = int(request.args.get("capital", 10000))
 
-    result, _ = run_backtest(strategy_id, days, capital)
-    return jsonify(build_pnl_distribution(result))
+    result = backtest_cache.get(strategy_id, days, capital)
+    if result is None:
+        result, _ = run_backtest(strategy_id, days, capital)
+        backtest_cache.set(strategy_id, days, capital, result)
+
+    cache_key = f"pnl_distribution:{strategy_id}:{days}:{capital}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
+
+    response = build_pnl_distribution(result)
+    chart_cache.set(cache_key, response)
+    return jsonify(response)
 
 
 @chart_bp.route("/returns")
@@ -84,27 +136,60 @@ def api_returns():
     capital = int(request.args.get("capital", 10000))
     freq = request.args.get("freq", "daily")
 
-    result, _ = run_backtest(strategy_id, days, capital)
-    return jsonify(build_returns_bar(result, freq))
+    result = backtest_cache.get(strategy_id, days, capital)
+    if result is None:
+        result, _ = run_backtest(strategy_id, days, capital)
+        backtest_cache.set(strategy_id, days, capital, result)
+
+    cache_key = f"returns:{strategy_id}:{days}:{capital}:{freq}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
+
+    response = build_returns_bar(result, freq)
+    chart_cache.set(cache_key, response)
+    return jsonify(response)
 
 
 @chart_bp.route("/kline")
 def api_kline():
-    days = int(request.args.get("days", 60))
-    symbol = request.args.get("symbol", "BTC/USDT")
-    timeframe = request.args.get("timeframe", "1h")
+    days = validate_int_param(request.args.get("days"), "days", min_val=1, max_val=365, default=60)
+    symbol = validate_string_param(
+        request.args.get("symbol"), "symbol", default=TradingConstants.DEFAULT_SYMBOL
+    )
+    timeframe = validate_string_param(
+        request.args.get("timeframe"), "timeframe",
+        allowed_values=["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "1w"],
+        default="1h",
+    )
+
+    cache_key = f"kline:{days}:{symbol}:{timeframe}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
 
     df = fetch_real_market_data(days, symbol, timeframe)
-    return jsonify(build_kline_chart(df, symbol))
+    response = build_kline_chart(df, symbol)
+    chart_cache.set(cache_key, response)
+    return jsonify(response)
 
 
 @chart_bp.route("/compare")
 def api_compare():
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
+    days = validate_int_param(request.args.get("days"), "days", min_val=1, max_val=365, default=60)
+    capital = validate_float_param(
+        request.args.get("capital"), "capital", min_val=100.0, max_val=10000000.0, default=10000
+    )
+
+    cache_key = f"compare:{days}:{capital}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
 
     charts = build_compare_charts(days, capital)
-    return jsonify({"code": 0, "data": charts, "message": "ok"})
+    response = {"code": 0, "data": charts, "message": "ok"}
+    chart_cache.set(cache_key, response)
+    return jsonify(response)
 
 
 @chart_bp.route("/risk")
@@ -113,9 +198,20 @@ def api_risk():
     days = int(request.args.get("days", 60))
     capital = int(request.args.get("capital", 10000))
 
-    result, _ = run_backtest(strategy_id, days, capital)
+    result = backtest_cache.get(strategy_id, days, capital)
+    if result is None:
+        result, _ = run_backtest(strategy_id, days, capital)
+        backtest_cache.set(strategy_id, days, capital, result)
+
+    cache_key = f"risk:{strategy_id}:{days}:{capital}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
+
     charts = build_risk_charts(result)
-    return jsonify({"code": 0, "data": charts, "message": "ok"})
+    response = {"code": 0, "data": charts, "message": "ok"}
+    chart_cache.set(cache_key, response)
+    return jsonify(response)
 
 
 @chart_bp.route("/bundle")
@@ -124,7 +220,18 @@ def api_bundle():
     days = int(request.args.get("days", 60))
     capital = int(request.args.get("capital", 10000))
 
-    result, df = run_backtest(strategy_id, days, capital)
+    result = backtest_cache.get(strategy_id, days, capital)
+    if result is None:
+        result, df = run_backtest(strategy_id, days, capital)
+        backtest_cache.set(strategy_id, days, capital, result)
+    else:
+        # Need df for kline chart; fetch separately if cached
+        df = fetch_real_market_data(days)
+
+    cache_key = f"bundle:{strategy_id}:{days}:{capital}"
+    cached = chart_cache.get(cache_key)
+    if cached:
+        return jsonify(cached)
 
     bundle = {
         "metrics": {
@@ -157,4 +264,6 @@ def api_bundle():
             "pnl_pct": round(t.pnl_pct, 2),
         })
 
-    return jsonify({"code": 0, "data": bundle, "message": "ok"})
+    response = {"code": 0, "data": bundle, "message": "ok"}
+    chart_cache.set(cache_key, response)
+    return jsonify(response)

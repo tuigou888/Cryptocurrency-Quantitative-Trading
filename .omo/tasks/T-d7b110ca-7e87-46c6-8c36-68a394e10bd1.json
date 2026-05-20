@@ -1,0 +1,10 @@
+{
+  "id": "T-d7b110ca-7e87-46c6-8c36-68a394e10bd1",
+  "subject": "P1-B: EventBus subscriber wiring",
+  "description": "P1-9: EventBus has no subscribers (dead code). Wire up actual subscribers in TradingEngine.__init__(): Notifier subscribes to SIGNAL and ORDER_FILLED events. PortfolioTracker subscribes to ORDER_FILLED. Keep EventBus architecture. QA: python main.py trade --dry-run shows events being handled.",
+  "status": "completed",
+  "activeForm": "Wiring EventBus subscribers",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

@@ -94,14 +94,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
+import type { BundleResponse } from '@shared/types';
 
 const loading = ref(true);
-const bundle = ref<any>(null);
+const bundle = ref<BundleResponse | null>(null);
+const abortController = new AbortController();
+
+onUnmounted(() => {
+  abortController.abort();
+});
 
 const statsItems = computed(() => {
   if (!bundle.value?.metrics) return [];
@@ -117,8 +123,8 @@ const statsItems = computed(() => {
 async function loadData() {
   loading.value = true;
   try {
-    const res = await chartApi.getBundle() as any;
-    bundle.value = res.data;
+    const res = await chartApi.getBundle({}, abortController.signal);
+    bundle.value = res.data as BundleResponse;
   } catch (e) {
     console.error('加载概览失败:', e);
     bundle.value = null;

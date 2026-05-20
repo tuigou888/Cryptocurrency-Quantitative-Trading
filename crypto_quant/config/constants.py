@@ -18,10 +18,49 @@ class BacktestConstants:
     DEFAULT_INITIAL_CAPITAL = 10000
     DEFAULT_COMMISSION = 0.001
     DEFAULT_SLIPPAGE = 0.0005
-    DEFAULT_POSITION_SIZE_PCT = 0.95
+    DEFAULT_POSITION_SIZE_PCT = 0.10
 
 
 class TradingConstants:
     DEFAULT_EXCHANGE = "binance"
     DEFAULT_SYMBOL = "BTC/USDT"
     DEFAULT_MARKET_TYPE = "spot"
+
+
+class ExecutionConstants:
+    # Fee rates
+    TAKER_FEE_RATE_SPOT = 0.001
+    TAKER_FEE_RATE_FUTURE = 0.0015
+    MAKER_FEE_RATE_SPOT = 0.0002
+    MAKER_FEE_RATE_FUTURE = 0.0003
+
+    # Latency
+    DEFAULT_LATENCY_MS = 50.0
+
+    # Market impact
+    MARKET_IMPACT_MULTIPLIER = 0.1
+
+    # Fill probability
+    LIMIT_ORDER_FILL_PROBABILITY = 0.8
+    ORDER_FILL_PROBABILITY = 0.95
+
+    # Partial fill
+    PARTIAL_FILL_MIN = 0.3
+    PARTIAL_FILL_MAX = 0.9
+
+    # Slippage
+    SLIPPAGE_NOTIONAL_MULTIPLIER = 1000
+    SLIPPAGE_LEVEL_MULTIPLIER = 0.1
+    MAX_SLIPPAGE_BPS = 100
+
+    # Liquidity
+    DEFAULT_LIQUIDITY_LEVELS = 20
+    DEFAULT_BASE_VOLUME = 100.0
+    DEPTH_DECAY_RATE = 0.1
+
+    # Spread
+    DEFAULT_SPREAD_BPS = 5.0
+
+    # Price offsets
+    BID_PRICE_OFFSET = 0.999
+    ASK_PRICE_OFFSET = 1.001

@@ -1,6 +1,6 @@
 import time
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Dict, Optional
 
 import ccxt
 
@@ -10,7 +10,25 @@ from exchange.base import (
 )
 from config.settings import settings
 from utils.logger import logger
-from utils.api_client import CircuitBreaker, with_exponential_backoff
+from utils.circuit_breaker import CircuitBreaker
+from utils.api_client import with_exponential_backoff
+from utils.structured_logging import structured_logger
+from config.constants import TradingConstants
+
+
+# Exceptions that should trigger a retry
+RETRYABLE_EXCEPTIONS = (
+    ccxt.NetworkError,
+    ccxt.ExchangeError,
+    ccxt.RequestTimeout,
+)
+
+# Exceptions that should NOT be retried (client-side errors)
+NON_RETRYABLE_EXCEPTIONS = (
+    ccxt.InsufficientFunds,
+    ccxt.InvalidOrder,
+    ccxt.AuthenticationError,
+)
 
 
 class CcxtConnector(BaseExchange):
@@ -28,32 +46,16 @@ class CcxtConnector(BaseExchange):
         if not exchange_config:
             raise ValueError(f"Exchange '{self.exchange_id}' not found in config")
 
-        exchange_class = getattr(ccxt, self.exchange_id, None)
-        if not exchange_class:
-            raise ValueError(f"Exchange '{self.exchange_id}' not supported by ccxt")
-
-        config = {
-            "apiKey": exchange_config.get("api_key", ""),
-            "secret": exchange_config.get("secret", ""),
-            "enableRateLimit": True,
-            "rateLimit": exchange_config.get("rate_limit", 1000),
-            "options": exchange_config.get("options", {}),
-        }
-
-        if self.exchange_id == "okx":
-            password = exchange_config.get("password", "")
-            if password:
-                config["password"] = password
-
-        if exchange_config.get("sandbox", False):
-            config["options"]["sandboxMode"] = True
-
-        exchange = exchange_class(config)
-
-        if self.market_type == MarketType.FUTURE or self.market_type == MarketType.SWAP:
-            exchange.options["defaultType"] = "swap"
-        else:
-            exchange.options["defaultType"] = "spot"
+        exchange = create_exchange_instance(
+            exchange_id=self.exchange_id,
+            api_key=exchange_config.get("api_key", ""),
+            secret=exchange_config.get("secret", ""),
+            password=exchange_config.get("password", ""),
+            rate_limit=exchange_config.get("rate_limit", 1000),
+            options=exchange_config.get("options", {}),
+            sandbox=exchange_config.get("sandbox", False),
+            market_type=self.market_type,
+        )
 
         logger.info(f"Exchange connector created: {self.exchange_id} ({self.market_type.value})")
         return exchange
@@ -61,6 +63,40 @@ class CcxtConnector(BaseExchange):
     @property
     def exchange(self) -> ccxt.Exchange:
         return self._exchange
+
+    def _with_retry(self, func: Callable, max_retries: int = 3, backoff_base: float = 1.0):
+        """Execute a function with retry logic for transient errors.
+
+        Retries on: NetworkError, ExchangeError, RequestTimeout
+        Does NOT retry on: InsufficientFunds, InvalidOrder, AuthenticationError
+        """
+        last_error = None
+        for attempt in range(max_retries):
+            try:
+                return func()
+            except NON_RETRYABLE_EXCEPTIONS as e:
+                # Client-side errors - do not retry
+                logger.error(f"Non-retryable error: {type(e).__name__}: {e}")
+                raise
+            except RETRYABLE_EXCEPTIONS as e:
+                last_error = e
+                if attempt < max_retries - 1:
+                    delay = backoff_base * (2 ** attempt)
+                    logger.warning(
+                        f"{func.__name__} attempt {attempt + 1}/{max_retries} failed: "
+                        f"{type(e).__name__}: {e}, retrying in {delay}s"
+                    )
+                    time.sleep(delay)
+                else:
+                    logger.error(
+                        f"{func.__name__} failed after {max_retries} attempts: "
+                        f"{type(e).__name__}: {e}"
+                    )
+            except Exception as e:
+                logger.error(f"Unexpected error in {func.__name__}: {type(e).__name__}: {e}")
+                raise
+
+        raise last_error
 
     def _convert_side(self, side: OrderSide) -> str:
         return side.value
@@ -179,16 +215,15 @@ class CcxtConnector(BaseExchange):
         raise last_error
 
     def get_order_book(self, symbol: str, limit: int = 20) -> dict:
-        try:
-            return self._exchange.fetch_order_book(symbol, limit)
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to fetch order book for {symbol}: {e}")
-            raise
+        return self._with_retry(
+            lambda: self._exchange.fetch_order_book(symbol, limit)
+        )
 
     def create_order(self, symbol: str, side: OrderSide, order_type: OrderType,
                      amount: float, price: Optional[float] = None, params: dict = None) -> Order:
-        try:
-            params = params or {}
+        params = params or {}
+
+        def _create():
             raw = self._exchange.create_order(
                 symbol=symbol,
                 type=self._convert_order_type(order_type),
@@ -199,47 +234,87 @@ class CcxtConnector(BaseExchange):
             )
             order = self._parse_order(raw)
             logger.info(f"Order created: {order.side.value} {order.amount} {order.symbol} @ {order.price}")
+            structured_logger.audit(
+                action="order_created",
+                entity="order",
+                entity_id=order.id,
+                details={
+                    "symbol": order.symbol,
+                    "side": order.side.value,
+                    "type": order.order_type.value,
+                    "amount": order.amount,
+                    "price": order.price,
+                    "exchange": self.exchange_id,
+                },
+            )
             return order
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to create order: {e}")
+
+        try:
+            return self._with_retry(_create)
+        except Exception as e:
+            structured_logger.audit(
+                action="order_creation_failed",
+                entity="order",
+                entity_id="unknown",
+                details={
+                    "symbol": symbol,
+                    "side": side.value,
+                    "amount": amount,
+                    "price": price,
+                    "exchange": self.exchange_id,
+                    "error": str(e),
+                },
+            )
             raise
 
     def cancel_order(self, order_id: str, symbol: str) -> Order:
-        try:
+        def _cancel():
             raw = self._exchange.cancel_order(order_id, symbol)
             order = self._parse_order(raw)
             logger.info(f"Order canceled: {order_id}")
+            structured_logger.audit(
+                action="order_canceled",
+                entity="order",
+                entity_id=order_id,
+                details={
+                    "symbol": symbol,
+                    "exchange": self.exchange_id,
+                },
+            )
             return order
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to cancel order {order_id}: {e}")
+
+        try:
+            return self._with_retry(_cancel)
+        except Exception as e:
+            structured_logger.audit(
+                action="order_cancellation_failed",
+                entity="order",
+                entity_id=order_id,
+                details={
+                    "symbol": symbol,
+                    "exchange": self.exchange_id,
+                    "error": str(e),
+                },
+            )
             raise
 
     def get_order(self, order_id: str, symbol: str) -> Order:
-        try:
-            raw = self._exchange.fetch_order(order_id, symbol)
-            return self._parse_order(raw)
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to fetch order {order_id}: {e}")
-            raise
+        return self._with_retry(
+            lambda: self._parse_order(self._exchange.fetch_order(order_id, symbol))
+        )
 
     def get_orders(self, symbol: str) -> list:
-        try:
-            raw_orders = self._exchange.fetch_orders(symbol)
-            return [self._parse_order(o) for o in raw_orders]
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to fetch orders for {symbol}: {e}")
-            raise
+        return self._with_retry(
+            lambda: [self._parse_order(o) for o in self._exchange.fetch_orders(symbol)]
+        )
 
     def get_open_orders(self, symbol: str) -> list:
-        try:
-            raw_orders = self._exchange.fetch_open_orders(symbol)
-            return [self._parse_order(o) for o in raw_orders]
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to fetch open orders for {symbol}: {e}")
-            raise
+        return self._with_retry(
+            lambda: [self._parse_order(o) for o in self._exchange.fetch_open_orders(symbol)]
+        )
 
     def get_balance(self) -> AccountInfo:
-        try:
+        def _fetch_balance():
             raw = self._exchange.fetch_balance()
             balances = []
             for currency, amounts in raw.items():
@@ -267,12 +342,11 @@ class CcxtConnector(BaseExchange):
                 balances=balances,
                 total_equity=total_equity,
             )
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to fetch balance: {e}")
-            raise
+
+        return self._with_retry(_fetch_balance)
 
     def get_positions(self, symbols: list = None) -> list:
-        try:
+        def _fetch_positions():
             if self.market_type == MarketType.SPOT:
                 return []
 
@@ -291,41 +365,64 @@ class CcxtConnector(BaseExchange):
                     exchange=self.exchange_id,
                 ))
             return positions
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to fetch positions: {e}")
-            raise
+
+        return self._with_retry(_fetch_positions)
 
     def set_leverage(self, symbol: str, leverage: int) -> bool:
-        try:
+        def _set_leverage():
             if hasattr(self._exchange, "set_leverage"):
                 self._exchange.set_leverage(leverage, symbol)
                 logger.info(f"Leverage set to {leverage}x for {symbol}")
                 return True
             logger.warning(f"set_leverage not supported for {self.exchange_id}")
             return False
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to set leverage for {symbol}: {e}")
+
+        try:
+            return self._with_retry(_set_leverage)
+        except Exception:
             return False
 
     def get_markets(self) -> list:
+        return self._with_retry(
+            lambda: list(self._exchange.load_markets().keys())
+        )
+
+    def health_check(self) -> bool:
+        """Ping exchange to verify connection health."""
         try:
-            self._exchange.load_markets()
-            return list(self._exchange.markets.keys())
-        except ccxt.BaseError as e:
-            logger.error(f"Failed to fetch markets: {e}")
-            raise
+            self._exchange.fetch_ticker(TradingConstants.DEFAULT_SYMBOL)
+            return True
+        except Exception:
+            return False
 
 
 class ExchangeFactory:
-    _instances = {}
+    _instances: Dict[str, CcxtConnector] = {}
+    _created_at: Dict[str, float] = {}
+    DEFAULT_TTL_SECONDS = 1800  # 30 minutes
 
     @classmethod
     def create(cls, exchange_id: str, market_type: MarketType = MarketType.SPOT) -> CcxtConnector:
         key = f"{exchange_id}_{market_type.value}"
-        if key not in cls._instances:
-            cls._instances[key] = CcxtConnector(exchange_id, market_type)
+        return cls.get_or_create(key, exchange_id, market_type)
+
+    @classmethod
+    def get_or_create(cls, key: str, exchange_id: str, market_type: MarketType) -> CcxtConnector:
+        now = time.time()
+        if key in cls._instances:
+            age = now - cls._created_at.get(key, 0)
+            if age < cls.DEFAULT_TTL_SECONDS:
+                return cls._instances[key]
+            # TTL expired, rebuild
+            logger.info(f"Exchange connection expired for {key}, rebuilding...")
+            del cls._instances[key]
+            del cls._created_at[key]
+
+        cls._instances[key] = CcxtConnector(exchange_id, market_type)
+        cls._created_at[key] = now
         return cls._instances[key]
 
     @classmethod
     def reset(cls):
         cls._instances.clear()
+        cls._created_at.clear()

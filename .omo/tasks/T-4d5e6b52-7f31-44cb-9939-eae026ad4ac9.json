@@ -1,0 +1,10 @@
+{
+  "id": "T-4d5e6b52-7f31-44cb-9939-eae026ad4ac9",
+  "subject": "P3-2: Add Parameter Type Hints to ~45 Functions",
+  "description": "Add parameter type hints to ~45 functions in common.py, routes/exchanges.py, routes/sandbox.py, backtest/engine.py",
+  "status": "completed",
+  "activeForm": "Fixing P3-2: Adding parameter type hints",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c500960affeMWy7Qj7QEnWh6N"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "T-8b508ee3-2561-4c99-8c61-640d6135caa0",
+  "subject": "P0-3: Config Endpoint Input Validation",
+  "description": "Add whitelist validation to config.py POST endpoint. Reject sensitive keys, validate types.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503cb43ffetJIPpjHhRtkY5o"
+}

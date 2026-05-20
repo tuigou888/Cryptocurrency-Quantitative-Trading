@@ -1,0 +1,9 @@
+{
+  "id": "T-2d67fdfe-e8de-4b81-a4cd-cd321ca06b57",
+  "subject": "Update RiskPage.vue with AbortController",
+  "description": "Add AbortController lifecycle to RiskPage",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab600ceffeubgneO7sMadlCm"
+}

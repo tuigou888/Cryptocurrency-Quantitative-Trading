@@ -1,0 +1,9 @@
+{
+  "id": "T-a77531d3-3d4a-4b0f-ac6f-1894cb6a4f55",
+  "subject": "P2-1: Split QuantChart.vue Transform Functions",
+  "description": "Extract chart transformers from QuantChart.vue into separate files under components/charts/. Create baseConfig.ts, 8 transformer files, and index.ts barrel. Reduce QuantChart.vue from 820 to ~200 lines.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5020472ffecjFTmOGgaWP3bS"
+}

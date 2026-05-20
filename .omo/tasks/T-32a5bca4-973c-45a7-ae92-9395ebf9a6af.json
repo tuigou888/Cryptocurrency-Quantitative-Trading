@@ -1,0 +1,9 @@
+{
+  "id": "T-32a5bca4-973c-45a7-ae92-9395ebf9a6af",
+  "subject": "Update api.ts to accept AbortSignal",
+  "description": "Add optional signal parameter to all API methods in api.ts",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab600ceffeubgneO7sMadlCm"
+}

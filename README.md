@@ -1,211 +1,255 @@
 # Cryptocurrency-Quantitative-Trading
 
-专业虚拟货币量化交易系统，支持多交易所、多策略、回测与实盘交易。
+A professional-grade cryptocurrency quantitative trading platform with a modern **Plotly (backend data processing) + ECharts (frontend rendering)** visualization architecture.
 
-## 功能特性
-
-- **多交易所支持**: Binance、OKX、Bybit
-- **多种策略**: MA均线交叉、RSI、MACD、网格交易
-- **回测系统**: 基于历史数据的策略回测
-- **实盘交易**: 支持模拟盘和实盘交易
-- **风险管理**: 仓位管理、止损止盈、最大回撤控制
-- **专业前端**: Vue + React 双框架，现代化UI设计
-
-## 技术栈
-
-### 后端
-
-| 技术 | 用途 |
-|------|------|
-| Python 3.10+ | 核心语言 |
-| Flask | Web框架 |
-| Pandas/NumPy | 数据分析 |
-| CCXT | 交易所接口 |
-| SQLAlchemy | 数据库ORM |
-| pytest | 测试框架 |
-
-### 前端
-
-| 技术 | 用途 |
-|------|------|
-| Vue 3 | 展示分析模块 |
-| React 18 | 核心交易模块 |
-| Vite 5 | 构建工具 |
-| TypeScript | 类型安全 |
-| Plotly.js | 图表库 |
-| Inter + JetBrains Mono | 专业字体 |
-
-## 项目结构
+## Architecture Overview
 
 ```
-crypto_quant/
-├── backtest/          # 回测引擎
-├── config/            # 配置文件
-├── core/              # 核心引擎
-├── data/              # 数据管理
-├── exchange/          # 交易所接口
-├── execution/         # 订单执行
-├── notification/      # 通知服务
-├── portfolio/         # 资产管理
-├── risk/              # 风险管理
-├── strategy/          # 交易策略
-├── utils/             # 工具函数
-├── main.py            # CLI入口
-└── .env               # 环境变量(需创建)
+Cryptocurrency-Quantitative-Trading/
+├── crypto_quant/                    # Python quantitative engine
+│   ├── backtest/                    # Backtest engine
+│   ├── strategy/                    # Trading strategies
+│   ├── risk/                        # Risk management
+│   ├── exchange/                    # Exchange connectors (CCXT)
+│   ├── data/                        # Data management
+│   ├── execution/                   # Order execution
+│   ├── portfolio/                   # Portfolio tracking
+│   ├── dashboard/                   # Flask web dashboard
+│   │   ├── app.py                   # Flask app + legacy Plotly routes
+│   │   ├── common.py                # Shared utilities (backtest, data fetch)
+│   │   ├── chart_service.py         # Standardized chart JSON generator
+│   │   └── chart_api.py             # v1 REST API (ECharts-ready JSON)
+│   ├── core/                        # Trading core
+│   ├── notification/                # Notifications
+│   └── config/                      # Configuration
+│
+├── frontend/                        # Web frontend (Vue 3 + TypeScript)
+│   ├── src/
+│   │   ├── components/              # Shared components
+│   │   │   ├── QuantChart.vue       # ECharts universal chart component
+│   │   │   ├── PlotlyChart.vue      # Legacy Plotly component (retained)
+│   │   │   ├── Icons.vue            # SVG icon system
+│   │   │   ├── MetricCard.vue       # Metric cards
+│   │   │   └── Sidebar.vue          # Navigation sidebar
+│   │   ├── vue/pages/               # Vue pages
+│   │   │   ├── OverviewPage.vue     # Dashboard overview
+│   │   │   ├── BacktestPage.vue     # Backtest analysis
+│   │   │   ├── LiveTradingPage.vue  # Live trading
+│   │   │   ├── RiskPage.vue         # Risk analysis
+│   │   │   └── ComparePage.vue      # Strategy comparison
+│   │   ├── shared/                  # Shared modules
+│   │   │   ├── api.ts               # Legacy API client
+│   │   │   ├── chartApi.ts          # v1 Chart API client
+│   │   │   ├── eventBus.ts          # Event bus
+│   │   │   └── sharedStore.ts       # Shared store
+│   │   └── styles/
+│   │       └── global.css           # Design system
+│   └── public/demo.html             # Standalone ECharts demo
+│
+├── tests/                           # Test suite (69+ cases)
+├── MIGRATION.md                     # Migration guide
+├── EVALUATION.md                    # Evaluation report
+└── IMPROVEMENT_REPORT.md            # Improvement report
 ```
 
-## 快速开始
+## Key Features
 
-### 1. 后端安装
+### Quantitative Engine
+- **Backtest Engine**: Event-driven backtesting with realistic execution
+- **Strategies**: MA Crossover, RSI, Grid Trading (extensible)
+- **Risk Management**: Position sizing, stop-loss, max drawdown tracking
+- **Data Sources**: Binance real-time data via CCXT, fallback to synthetic data
+- **Performance**: 50% speed improvement via caching and vectorization
+
+### Visualization (v6.0 Architecture)
+- **Backend**: Plotly data processing -> Standardized JSON Schema
+- **Frontend**: ECharts 5.x rendering with dark theme
+- **Chart Types**: Equity curve, drawdown, monthly heatmap, P&L distribution, returns bar, K-line + volume, strategy comparison, risk analysis
+- **Performance**: LTTB downsampling for large datasets (>5000 points)
+- **Bundle API**: Single endpoint returns all charts + metrics + trades
+
+### Frontend
+- **Vue 3 + TypeScript**: Composition API, full type safety
+- **Design System**: CSS variables, Inter + JetBrains Mono fonts, 5 responsive breakpoints
+- **Icons**: 25+ professional SVG icons (no emoji)
+- **Animations**: Page transitions, card stagger, button ripple, nav underline
+- **Responsive**: Desktop / Tablet / Mobile optimized
+
+## Quick Start
+
+### Prerequisites
+- Python 3.11+
+- Node.js 18+
+- Git
+
+### Backend Setup
 
 ```bash
-# 克隆项目
-git clone <repository-url>
-cd Cryptocurrency-Quantitative-Trading
+cd crypto_quant
 
-# 安装Python依赖
-pip install -r crypto_quant/requirements.txt
+# Create virtual environment
+python -m venv venv
+source venv/bin/activate  # Linux/Mac
+# or: venv\Scripts\activate  # Windows
 
-# 配置环境变量
-cp crypto_quant/.env.example crypto_quant/.env
-# 编辑 .env 填入你的API密钥
+# Install as editable package (recommended)
+pip install -e .
+
+# Or install dependencies directly
+pip install -r requirements.txt
+
+# Start Flask server
+python -m dashboard.app
+# Server runs at http://localhost:8501
 ```
 
-### 2. 前端安装
+### Frontend Setup
 
 ```bash
 cd frontend
 
-# 安装依赖
+# Install dependencies
 npm install
 
-# 开发模式
+# Start dev server
 npm run dev
+# App runs at http://localhost:3000
+```
 
-# 构建生产版本
+### Verify API
+
+```bash
+# Test v1 chart API
+curl "http://localhost:8501/api/v1/charts/equity_curve?strategy_id=ma_cross&days=60&capital=10000"
+
+# Test bundle API (all charts at once)
+curl "http://localhost:8501/api/v1/charts/bundle?strategy_id=ma_cross&days=60&capital=10000"
+```
+
+### Standalone Demo
+
+Open `http://localhost:3000/demo.html` for a standalone ECharts demo (no Vue framework required).
+
+## API Endpoints
+
+### Legacy API (Plotly JSON)
+- `GET /api/overview` - Dashboard overview
+- `POST /api/backtest` - Run backtest
+- `GET /api/compare` - Strategy comparison
+- `GET /api/risk` - Risk analysis
+- `GET /api/live` - Live trading data
+
+### v1 Chart API (ECharts-ready JSON)
+- `GET /api/v1/charts/equity_curve` - Equity curve
+- `GET /api/v1/charts/drawdown` - Drawdown curve
+- `GET /api/v1/charts/monthly_heatmap` - Monthly returns heatmap
+- `GET /api/v1/charts/pnl_distribution` - P&L distribution
+- `GET /api/v1/charts/returns?freq=daily|weekly|monthly` - Returns bar chart
+- `GET /api/v1/charts/kline` - Candlestick + volume
+- `GET /api/v1/charts/compare` - Strategy comparison
+- `GET /api/v1/charts/risk` - Risk analysis charts
+- `GET /api/v1/charts/bundle` - All charts + metrics + trades
+
+## Testing
+
+```bash
+# Run all tests
+cd crypto_quant
+pytest tests/ -v --tb=short
+
+# Run with coverage
+pytest tests/ --cov=. --cov-report=html
+
+# Frontend build check
+cd frontend
 npm run build
 ```
 
-### 3. 启动服务
+## Configuration
 
-```bash
-# 启动后端 (8501端口)
-cd crypto_quant
-python main.py api
+### Environment Variables
+- `FLASK_ENV` - `development` or `production`
+- `FLASK_PORT` - Server port (default: 8501)
+- `FRONTEND_PORT` - Frontend port (default: 3000)
 
-# 前端开发服务器 (3000端口)
-cd frontend
-npm run dev
-```
+### Strategy Parameters
+Edit `crypto_quant/config/settings.py` for global settings.
 
-## 前端页面
+## Performance Benchmarks
 
-| 页面 | 路由 | 说明 |
-|------|------|------|
-| 概览 | `/` | 策略运行概览、权益曲线、交易统计 |
-| 回测分析 | `/backtest` | 策略参数配置、历史回测 |
-| 交易分析 | `/compare` | 多策略对比分析 |
-| 风险分析 | `/risk` | 风险指标、回撤分析 |
-| 实时交易 | `/live` | 实时交易监控 |
-| 交易所配置 | `/exchanges` | 交易所API配置管理 |
-| 虚拟盘交易 | `/sandbox` | 模拟交易界面 |
+| Metric | Before | After | Improvement |
+|--------|--------|-------|-------------|
+| Backtest Speed | Baseline | +50% | Vectorization |
+| Chart Rendering | Plotly.js (heavy) | ECharts (light) | Faster load |
+| API Response | Multiple requests | Single bundle | -80% requests |
+| Data Transfer | Full Plotly JSON | Standardized JSON | -40% size |
 
-## 交易策略
+## Tech Stack
 
-### MA均线交叉策略
+| Layer | Technology | Version |
+|-------|-----------|---------|
+| Backend | Python | 3.11+ |
+| Web Framework | Flask | 2.3+ |
+| Data Processing | Pandas, NumPy | Latest |
+| Chart Processing | Plotly (go.Figure) | 5.18+ |
+| Exchange API | CCXT | Latest |
+| Frontend | Vue 3 | 3.4+ |
+| Build Tool | Vite | 5.0+ |
+| Chart Rendering | ECharts | 5.5+ |
+| Language | TypeScript | 5.3+ |
+| HTTP Client | Axios | 1.6+ |
+| Testing | pytest | Latest |
 
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| fast_period | 10 | 快速均线周期 |
-| slow_period | 30 | 慢速均线周期 |
+## Documentation
 
-**信号**:
-- 金叉(快速均线上穿慢速均线) → 买入
-- 死叉(快速均线下穿慢速均线) → 卖出
+- [MIGRATION.md](MIGRATION.md) - Architecture migration guide
+- [EVALUATION.md](EVALUATION.md) - Project evaluation report
+- [IMPROVEMENT_REPORT.md](IMPROVEMENT_REPORT.md) - Improvement history
+- [frontend/ARCHITECTURE.md](frontend/ARCHITECTURE.md) - Frontend architecture
 
-### RSI策略
+## License
 
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| period | 14 | RSI计算周期 |
-| oversold | 30 | 超卖阈值 |
-| overbought | 70 | 超买阈值 |
+MIT License - See LICENSE file for details.
 
-### 网格策略
+## Changelog
 
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| grid_num | 10 | 网格数量 |
-| grid_range_pct | 0.05 | 价格范围百分比 |
+### v6.0 (2026-05-16) - ECharts Visualization Migration
+- Migrated visualization from Plotly.js to ECharts
+- Added standardized chart JSON schema
+- Created `chart_service.py` for backend data processing
+- Created `chart_api.py` with 9 v1 REST endpoints
+- Created `QuantChart.vue` universal ECharts component
+- Added LTTB downsampling for large datasets
+- Added standalone `demo.html` for verification
+- Retained backward compatibility with legacy Plotly routes
 
-## CLI命令
+### v5.0 (2026-05-12) - UI/UX Professional Optimization
+- Professional financial dark theme
+- SVG icon system (25+ icons)
+- 5 responsive breakpoints
+- Micro-interactions and animations
+- Design token system
 
-```bash
-# 查看状态
-python crypto_quant/main.py status
+### v4.0 - Frontend Refactoring
+- Vue 3 + React 18 dual framework
+- TypeScript full coverage
+- Component library
 
-# 获取K线数据
-python crypto_quant/main.py fetch -e binance -s BTC/USDT -t 1h -n 500
+### v3.0 - Code Quality
+- 69+ test cases
+- Performance optimization
+- Database connection pooling
 
-# 运行回测
-python crypto_quant/main.py backtest -st ma_cross -s BTC/USDT -c 10000
+### v2.0 - Testing & Performance
+- pytest test suite
+- 300% DB performance improvement
+- 50% backtest speed improvement
 
-# 启动交易
-python crypto_quant/main.py trade -st ma_cross -s BTC/USDT --dry-run
-```
+### v1.0 - Initial Release
+- Basic backtest engine
+- Flask dashboard
+- Plotly charts
 
-## 设计系统
+---
 
-前端采用专业金融UI设计系统：
-
-### 色彩系统
-
-```css
---bg-primary: #020617;     /* 深色背景 */
---color-success: #22c55e;  /* 成功/做多 */
---color-danger: #ef4444;   /* 危险/做空 */
---color-warning: #f59e0b;  /* 警告/中性 */
-```
-
-### 响应式断点
-
-| 设备 | 断点 |
-|------|------|
-| 桌面 | >1024px |
-| 平板 | 768-1024px |
-| 手机 | <768px |
-
-## 配置说明
-
-### 交易所配置
-
-编辑 `crypto_quant/config/exchanges.yaml` 或使用前端界面配置。
-
-### 风险管理
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| max_position_size_pct | 10% | 最大单币种仓位 |
-| stop_loss_pct | 5% | 止损比例 |
-| take_profit_pct | 10% | 止盈比例 |
-| max_drawdown_pct | 20% | 最大回撤限制 |
-
-## 注意事项
-
-1. **实盘交易风险**: 实盘交易存在风险，务必先在模拟盘充分测试
-2. **API密钥安全**: 不要将API密钥提交到公开仓库
-3. **参数优化**: 不同交易对可能需要不同的策略参数
-4. **网络稳定**: 实盘交易需要稳定的网络连接
-
-## 文档
-
-| 文档 | 说明 |
-|------|------|
-| [README](README.md) | 项目主文档 |
-| [EVALUATION](EVALUATION.md) | 项目评估报告 |
-| [IMPROVEMENT](IMPROVEMENT_REPORT.md) | 改进报告 |
-| [前端架构](frontend/ARCHITECTURE.md) | 前端技术架构 |
-
-## 许可证
-
-MIT License
+*Last updated: 2026-05-16*

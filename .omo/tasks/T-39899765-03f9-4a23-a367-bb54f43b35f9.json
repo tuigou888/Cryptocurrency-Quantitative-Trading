@@ -1,0 +1,9 @@
+{
+  "id": "T-39899765-03f9-4a23-a367-bb54f43b35f9",
+  "subject": "P0-4: Config Endpoint Key Redaction",
+  "description": "Add redact_sensitive_fields to config.py GET endpoint. Mask key/secret/password/token fields.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503cb43ffetJIPpjHhRtkY5o"
+}

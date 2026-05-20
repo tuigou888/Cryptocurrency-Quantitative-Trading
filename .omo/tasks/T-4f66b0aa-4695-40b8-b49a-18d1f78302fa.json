@@ -1,0 +1,12 @@
+{
+  "id": "T-4f66b0aa-4695-40b8-b49a-18d1f78302fa",
+  "subject": "Update all strategy files with strategy_id/display_name",
+  "description": "ma_cross, rsi, grid, macd - add class parameters for auto-registration",
+  "status": "completed",
+  "activeForm": "Updating strategy files",
+  "blocks": [],
+  "blockedBy": [
+    "T-f281177e-7803-4bc0-b266-6764a92f8b4a"
+  ],
+  "threadID": "ses_1cac2dc76ffe5I2EJBcTu7VlOy"
+}

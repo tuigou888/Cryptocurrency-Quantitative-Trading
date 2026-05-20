@@ -155,20 +155,29 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue';
+import { ref, watch, onMounted, onUnmounted } from 'vue';
 import Icons from '@components/Icons.vue';
 import { sandboxApi } from '@shared/api';
+import type { SandboxBalance, SandboxOrder, SandboxPosition } from '@shared/types';
+import { useToast } from '@composables/useToast';
+
+const { success, error: showError } = useToast();
 
 const configId = ref('');
-const balances = ref<any[]>([]);
-const orders = ref<any[]>([]);
-const positions = ref<any[]>([]);
+const balances = ref<SandboxBalance[]>([]);
+const orders = ref<SandboxOrder[]>([]);
+const positions = ref<SandboxPosition[]>([]);
 const loading = ref(false);
 const orderForm = ref({
   symbol: 'BTC/USDT',
   side: 'buy',
   price: '',
   amount: '',
+});
+const abortController = new AbortController();
+
+onUnmounted(() => {
+  abortController.abort();
 });
 
 function formatNumber(num: number): string {
@@ -180,13 +189,13 @@ async function loadAll() {
   loading.value = true;
   try {
     const [bal, pos, ord] = await Promise.all([
-      sandboxApi.getBalance(configId.value) as Promise<any>,
-      sandboxApi.getPositions(configId.value) as Promise<any>,
-      sandboxApi.getOrders(configId.value) as Promise<any>,
+      sandboxApi.getBalance(configId.value),
+      sandboxApi.getPositions(configId.value),
+      sandboxApi.getOrders(configId.value),
     ]);
-    balances.value = bal.balances || [];
-    positions.value = pos.positions || [];
-    orders.value = ord.orders || [];
+    balances.value = (bal as Record<string, unknown>).balances as SandboxBalance[] || [];
+    positions.value = (pos as Record<string, unknown>).positions as SandboxPosition[] || [];
+    orders.value = (ord as Record<string, unknown>).orders as SandboxOrder[] || [];
   } catch (e) {
     console.error('Failed to load sandbox data:', e);
   } finally {
@@ -199,18 +208,19 @@ async function placeOrder() {
     await sandboxApi.placeOrder({
       ...orderForm.value,
       config_id: configId.value,
-    });
+    }, abortController.signal);
     loadAll();
-  } catch (e: any) {
-    alert('下单失败: ' + (e.error || e.message));
+    success('下单成功');
+  } catch (e: unknown) {
+    const err = e as Record<string, string>
+    showError('下单失败: ' + (err.error || err.message || '未知错误'));
   }
 }
 
 async function cancelAll() {
-  if (confirm('确定取消所有挂单?')) {
-    await sandboxApi.cancelAllOrders(configId.value);
-    loadAll();
-  }
+  await sandboxApi.cancelAllOrders(configId.value, abortController.signal);
+  loadAll();
+  success('已取消所有挂单');
 }
 
 watch(configId, () => {

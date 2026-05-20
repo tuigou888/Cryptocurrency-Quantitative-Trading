@@ -1,0 +1,10 @@
+{
+  "id": "T-f375355c-c3d1-4455-88ee-7955d072c7ae",
+  "subject": "P1-B: StrategyRegistry unified registry",
+  "description": "P1-7: STRATEGY_MAP triple maintenance (main.py, common.py, chart_service.py). Create strategy/registry.py with __init_subclass__ auto-discovery. Each strategy sets strategy_name class var. Replace all 3 STRATEGY_MAP dicts. Register macd.py automatically. QA: python main.py backtest --strategy ma_cross/rsi/grid/macd all work.",
+  "status": "completed",
+  "activeForm": "Creating unified StrategyRegistry with auto-discovery",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

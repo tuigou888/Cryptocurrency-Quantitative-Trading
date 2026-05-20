@@ -1,0 +1,9 @@
+{
+  "id": "T-eaa1736d-a4e9-4370-9444-b0d1c278421a",
+  "subject": "P2-3: Replace alert()/confirm() with Toast Notifications",
+  "description": "Create Toast.vue component and useToast composable. Replace all alert/confirm in ExchangePage.vue and SandboxPage.vue. Add Toast to App.vue.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5020472ffecjFTmOGgaWP3bS"
+}

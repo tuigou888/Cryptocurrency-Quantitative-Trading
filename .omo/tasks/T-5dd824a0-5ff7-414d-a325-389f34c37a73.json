@@ -1,0 +1,10 @@
+{
+  "id": "T-5dd824a0-5ff7-414d-a325-389f34c37a73",
+  "subject": "P1-D: Split app.py monolith into routes/",
+  "description": "P1-13: Split dashboard/app.py (1294 lines) into routes/ package. Create Blueprint per route group. Move HTML template to pages.py. Move Plotly figure builders to route files. Keep app.py for Flask setup + blueprint registration only (~20 lines). QA: all curl endpoints work.",
+  "status": "completed",
+  "activeForm": "Splitting dashboard/app.py into routes package",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

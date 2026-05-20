@@ -1,0 +1,9 @@
+{
+  "id": "T-695c1e2d-3634-447d-8787-33cd137e8bd4",
+  "subject": "P2-4: Fix MetricCard.vue v-html XSS Risk",
+  "description": "Remove v-html from MetricCard.vue. Use computed property to format value safely with separate slots for text and unit.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5020472ffecjFTmOGgaWP3bS"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "T-24d9f609-099f-45de-932b-e1a9aa094339",
+  "subject": "P1-1: Add Retry Logic to create_order() and cancel_order()",
+  "description": "Add _with_retry helper and apply to all exchange methods. Retry on NetworkError, ExchangeError, RequestTimeout. Do NOT retry on InsufficientFunds, InvalidOrder, AuthenticationError.",
+  "status": "completed",
+  "activeForm": "Adding retry logic to CcxtConnector",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503569affeigNFjtOphh8yMJ"
+}

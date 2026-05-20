@@ -1,0 +1,10 @@
+{
+  "id": "T-a649f30e-b95f-4f96-8518-ff28b81487fe",
+  "subject": "P3-6: Fix MonthlyReturnsPage.vue Mock Data",
+  "description": "Replace generateReturns() mock data with real API call to /api/v1/charts/monthly_heatmap, use QuantChart instead of PlotlyChart, add loading state and error handling",
+  "status": "completed",
+  "activeForm": "Fixing MonthlyReturnsPage.vue mock data",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c4ffffc0ffejOwCI0sempbEPR"
+}

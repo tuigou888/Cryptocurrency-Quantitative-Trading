@@ -2,9 +2,10 @@ import pandas as pd
 import numpy as np
 
 from strategy.base import BaseStrategy, Signal, SignalType
+from config.constants import TradingConstants
 
 
-class RSIStrategy(BaseStrategy):
+class RSIStrategy(BaseStrategy, strategy_id="rsi", display_name="RSI超买超卖"):
     def __init__(self, period: int = 14, oversold: float = 30, overbought: float = 70, **kwargs):
         super().__init__(
             name="RSI",
@@ -36,15 +37,16 @@ class RSIStrategy(BaseStrategy):
         return df
 
     def generate_signal(self, data: pd.DataFrame) -> Signal:
-        if len(data) < self.params["period"] + 1:
-            return Signal(signal_type=SignalType.HOLD, symbol="", price=0)
+        min_bars = self.params["period"] + 1
+        if self._check_insufficient_data(data, min_bars):
+            return self._default_hold_signal()
 
         current = data.iloc[-1]
         prev = data.iloc[-2]
-        symbol = self.params.get("symbol", "BTC/USDT")
+        symbol = self._resolve_symbol()
 
         if pd.isna(current.get("rsi")):
-            return Signal(signal_type=SignalType.HOLD, symbol=symbol, price=current["close"])
+            return self._default_hold_signal(symbol=symbol, price=current["close"])
 
         rsi = current["rsi"]
         rsi_prev = prev.get("rsi", 50)
@@ -68,4 +70,4 @@ class RSIStrategy(BaseStrategy):
                 confidence=(rsi - overbought) / (100 - overbought),
             )
 
-        return Signal(signal_type=SignalType.HOLD, symbol=symbol, price=current["close"])
+        return self._default_hold_signal(symbol=symbol, price=current["close"])

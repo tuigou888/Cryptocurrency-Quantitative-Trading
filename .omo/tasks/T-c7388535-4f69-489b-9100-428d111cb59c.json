@@ -1,0 +1,9 @@
+{
+  "id": "T-c7388535-4f69-489b-9100-428d111cb59c",
+  "subject": "Update BacktestPage.vue with AbortController",
+  "description": "Add AbortController lifecycle to BacktestPage",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab600ceffeubgneO7sMadlCm"
+}

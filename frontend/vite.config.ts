@@ -11,6 +11,7 @@ export default defineConfig({
             '@': resolve(__dirname, 'src'),
             '@pages': resolve(__dirname, 'src/pages'),
             '@components': resolve(__dirname, 'src/components'),
+            '@composables': resolve(__dirname, 'src/composables'),
             '@vue-pages': resolve(__dirname, 'src/vue'),
             '@shared': resolve(__dirname, 'src/shared'),
         },

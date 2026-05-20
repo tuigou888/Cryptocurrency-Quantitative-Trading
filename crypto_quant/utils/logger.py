@@ -1,6 +1,7 @@
 import logging
 import sys
 from pathlib import Path
+from logging.handlers import RotatingFileHandler
 from config import LOG_DIR
 
 
@@ -22,11 +23,22 @@ def setup_logger(name="crypto_quant", level=logging.INFO, log_file=None):
     if log_file:
         log_path = Path(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(log_path, encoding="utf-8")
+        file_handler = RotatingFileHandler(
+            log_path,
+            maxBytes=10 * 1024 * 1024,  # 10MB per file
+            backupCount=5,
+            encoding="utf-8",
+        )
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)
     elif LOG_DIR.exists():
-        file_handler = logging.FileHandler(LOG_DIR / "trading.log", encoding="utf-8")
+        log_path = LOG_DIR / "trading.log"
+        file_handler = RotatingFileHandler(
+            log_path,
+            maxBytes=10 * 1024 * 1024,  # 10MB per file
+            backupCount=5,
+            encoding="utf-8",
+        )
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)
 

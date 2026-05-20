@@ -1,0 +1,10 @@
+{
+  "id": "T-999f0a37-857f-4ffa-a24f-aebe74227ce7",
+  "subject": "Create cache.py module",
+  "description": "Create crypto_quant/dashboard/cache.py with ResultCache class and chart_cache singleton",
+  "status": "completed",
+  "activeForm": "Creating cache module",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c6ee9b99ffectKSSOoYfrp0Sc"
+}

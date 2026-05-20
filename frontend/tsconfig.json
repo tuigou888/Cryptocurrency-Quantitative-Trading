@@ -6,7 +6,8 @@
       "@/*": ["src/*"],
       "@vue/*": ["src/vue/*"],
       "@react/*": ["src/react/*"],
-      "@shared/*": ["src/shared/*"]
+      "@shared/*": ["src/shared/*"],
+      "@composables/*": ["src/composables/*"]
     },
     "jsx": "preserve",
     "jsxFactory": "React.createElement",

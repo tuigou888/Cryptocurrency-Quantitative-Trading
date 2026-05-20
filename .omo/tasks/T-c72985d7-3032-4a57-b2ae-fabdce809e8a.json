@@ -1,0 +1,10 @@
+{
+  "id": "T-c72985d7-3032-4a57-b2ae-fabdce809e8a",
+  "subject": "P1-A: Risk check method deduplication",
+  "description": "P1-11: Duplicate check_stop_loss/check_take_profit in manager.py and enhanced_manager.py. Extract to risk/checks.py as pure functions. QA: pytest -k risk passes.",
+  "status": "completed",
+  "activeForm": "Extracting duplicate risk check methods",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

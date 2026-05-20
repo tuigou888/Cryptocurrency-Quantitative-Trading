@@ -1,0 +1,9 @@
+{
+  "id": "T-a4d80b94-c983-448c-90bc-4573b2ae0824",
+  "subject": "P2-11: Consolidate DARK_LAYOUT/fig_to_json/color_pct constants",
+  "description": "Create dashboard/constants.py with shared constants and helper functions. Update all 5 route files to import from it.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50108efffe6rCEl2hDZ4Er3s"
+}

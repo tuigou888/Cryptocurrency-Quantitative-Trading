@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Optional, Any, Dict
 from dataclasses import asdict, is_dataclass
+from logging.handlers import RotatingFileHandler
 
 
 class JsonFormatter(logging.Formatter):
@@ -79,13 +80,18 @@ class StructuredLogger:
 
         if log_file:
             log_file.parent.mkdir(parents=True, exist_ok=True)
-            file_handler = logging.FileHandler(log_file, encoding="utf-8")
+            file_handler = RotatingFileHandler(
+                log_file, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"
+            )
             file_handler.setFormatter(formatter)
             file_handler.setLevel(logging.DEBUG)
             self.logger.addHandler(file_handler)
 
         if self._audit_file:
             self._audit_file.parent.mkdir(parents=True, exist_ok=True)
+            # Ensure audit file exists
+            if not self._audit_file.exists():
+                self._audit_file.touch()
 
     def set_context(self, **kwargs):
         self._context.update(kwargs)

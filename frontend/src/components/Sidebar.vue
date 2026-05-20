@@ -24,8 +24,12 @@
         <span v-if="!isCollapsed && item.badge" class="nav-badge">{{ item.badge }}</span>
       </router-link>
     </nav>
-    <div class="sidebar-footer" v-if="!isCollapsed">
-      <div class="system-status">
+    <div class="sidebar-footer">
+      <button class="theme-toggle" @click="toggleTheme" :title="theme === 'dark' ? '切换浅色' : '切换深色'">
+        <Icons :name="theme === 'dark' ? 'sun' : 'moon'" :size="16" />
+        <span v-if="!isCollapsed">{{ theme === 'dark' ? '浅色' : '深色' }}</span>
+      </button>
+      <div class="system-status" v-if="!isCollapsed">
         <div class="status-dot-wrapper">
           <span class="status-dot"></span>
           <span class="status-text">系统运行中</span>
@@ -39,10 +43,12 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRoute } from 'vue-router';
+import { useTheme } from '@composables/useTheme';
 import Icons from './Icons.vue';
 
 const route = useRoute();
 const isCollapsed = ref(false);
+const { theme, toggleTheme } = useTheme();
 
 function toggleCollapse() {
   isCollapsed.value = !isCollapsed.value;
@@ -209,6 +215,29 @@ const navItems = [
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.theme-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 1px solid var(--border-color-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all var(--transition-fast) var(--ease-default);
+  white-space: nowrap;
+}
+
+.theme-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--color-accent);
+  border-color: var(--color-accent);
 }
 
 .system-status {

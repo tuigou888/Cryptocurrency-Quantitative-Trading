@@ -1,0 +1,12 @@
+{
+  "id": "T-4b7c7758-c16d-4bc4-84c3-9e0c99391d91",
+  "subject": "Update main.py to use StrategyRegistry",
+  "description": "Remove STRATEGY_MAP, use StrategyRegistry.get() and list_ids()",
+  "status": "completed",
+  "activeForm": "Updating main.py",
+  "blocks": [],
+  "blockedBy": [
+    "T-4f66b0aa-4695-40b8-b49a-18d1f78302fa"
+  ],
+  "threadID": "ses_1cac2dc76ffe5I2EJBcTu7VlOy"
+}

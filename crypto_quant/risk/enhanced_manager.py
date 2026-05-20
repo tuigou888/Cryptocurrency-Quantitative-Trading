@@ -1,72 +1,18 @@
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Deque
 from collections import deque
-from enum import Enum
 import numpy as np
 
 from strategy.base import Signal, SignalType
 from utils.logger import logger
 from utils.rate_limiter import RateLimiter
+from utils.circuit_breaker import CircuitBreaker
+from risk.manager import RiskManager, RiskCheckResult
+
+# Re-export RiskCheckResult for backward compatibility
+__all__ = ["EnhancedRiskManager", "RiskCheckResult"]
 
 
-class CircuitState(Enum):
-    CLOSED = "closed"
-    OPEN = "open"
-    HALF_OPEN = "half_open"
-
-
-@dataclass
-class CircuitBreaker:
-    failure_threshold: int = 5
-    recovery_timeout_seconds: int = 60
-    half_open_max_calls: int = 3
-    state: CircuitState = field(default=CircuitState.CLOSED)
-    failure_count: int = field(default=0)
-    last_failure_time: Optional[datetime] = field(default=None)
-    half_open_calls: int = field(default=0)
-
-    def record_success(self):
-        self.failure_count = 0
-        self.state = CircuitState.CLOSED
-        self.half_open_calls = 0
-
-    def record_failure(self):
-        self.failure_count += 1
-        self.last_failure_time = datetime.now()
-        if self.failure_count >= self.failure_threshold:
-            self.state = CircuitState.OPEN
-            logger.warning(f"Circuit breaker OPENED after {self.failure_count} failures")
-
-    def can_execute(self) -> bool:
-        if self.state == CircuitState.CLOSED:
-            return True
-        if self.state == CircuitState.OPEN:
-            if self.last_failure_time:
-                elapsed = (datetime.now() - self.last_failure_time).total_seconds()
-                if elapsed >= self.recovery_timeout_seconds:
-                    self.state = CircuitState.HALF_OPEN
-                    self.half_open_calls = 0
-                    logger.info("Circuit breaker HALF_OPEN (recovery timeout reached)")
-                    return True
-            return False
-        if self.state == CircuitState.HALF_OPEN:
-            if self.half_open_calls < self.half_open_max_calls:
-                self.half_open_calls += 1
-                return True
-            return False
-        return False
-
-
-@dataclass
-class RiskCheckResult:
-    approved: bool
-    risk_level: str = "low"
-    adjusted_amount: Optional[float] = None
-    reason: Optional[str] = None
-
-
-class EnhancedRiskManager:
+class EnhancedRiskManager(RiskManager):
     """
     增强型风险管理器，参考 Freqtrade/Hummingbot 的风控设计。
 
@@ -74,74 +20,58 @@ class EnhancedRiskManager:
     - 熔断器（Circuit Breaker）：连续失败后暂停交易
     - Kelly Criterion 动态仓位
     - 追踪止损（Trailing Stop）
-    - 时间加权风险敞口（TWaR）
     - 滚动窗口VaR
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         if config is None:
             config = {}
-        self.max_position_size_pct = config.get("max_position_size_pct", 0.95)
-        self.max_total_exposure_pct = config.get("max_total_exposure_pct", 1.0)
-        self.stop_loss_pct = config.get("stop_loss_pct", 0.02)
-        self.take_profit_pct = config.get("take_profit_pct", 0.06)
-        self.max_drawdown_pct = config.get("max_drawdown_pct", 0.20)
-        self.max_daily_loss_pct = config.get("max_daily_loss_pct", 0.05)
-        self.max_open_orders = config.get("max_open_orders", 5)
+        # Initialize base RiskManager with shared config
+        super().__init__(config)
+
+        # Enhanced-specific config
         self.kelly_fraction = config.get("kelly_fraction", 0.25)
         self.trailing_stop_pct = config.get("trailing_stop_pct", 0.015)
         self.var_confidence = config.get("var_confidence", 0.95)
         self.var_window = config.get("var_window", 100)
 
-        self._current_equity = 0.0
-        self._peak_equity = 0.0
-        self._daily_pnl = 0.0
-        self._daily_start_equity = 0.0
-        self._daily_reset_time = datetime.now()
-        self._open_orders_count = 0
-        self._total_exposure = 0.0
-
+        # Enhanced-specific state
         self._entry_prices: Dict[str, float] = {}
-        self._stop_prices: Dict[str, float] = {}
         self._trail_prices: Dict[str, float] = {}
 
-        self._equity_history = deque(maxlen=self.var_window)
-        self._pnl_history = deque(maxlen=100)
-        self._trade_outcomes = deque(maxlen=200)
+        self._equity_history: Deque[float] = deque(maxlen=self.var_window)
+        self._pnl_history: Deque[float] = deque(maxlen=100)
+        self._trade_outcomes: Deque[dict] = deque(maxlen=200)
 
         self._circuit_breaker = CircuitBreaker()
         self._rate_limiter = RateLimiter(calls=10, period=60)
 
-    def update_equity(self, equity: float):
-        self._current_equity = equity
+    def update_equity(self, equity: float) -> None:
+        # Track equity history for VaR calculation
         self._equity_history.append(equity)
-        if equity > self._peak_equity:
-            self._peak_equity = equity
+        # Delegate to base class for equity/pnl/drawdown tracking
+        super().update_equity(equity)
 
-        now = datetime.now()
-        if now.date() != self._daily_reset_time.date():
-            self._daily_pnl = 0.0
-            self._daily_start_equity = equity
-            self._daily_reset_time = now
-
-    def update_pnl(self, pnl: float):
-        self._daily_pnl += pnl
+    def update_pnl(self, pnl: float) -> None:
+        # Track pnl history
         self._pnl_history.append(pnl)
+        # Delegate to base class
+        super().update_pnl(pnl)
 
-    def record_trade_outcome(self, pnl: float, pnl_pct: float):
+    def record_trade_outcome(self, pnl: float, pnl_pct: float) -> None:
         self._trade_outcomes.append({"pnl": pnl, "pnl_pct": pnl_pct})
 
-    def update_entry_price(self, symbol: str, price: float, side: str = "long"):
+    def update_entry_price(self, symbol: str, price: float, side: str = "long") -> None:
         self._entry_prices[symbol] = price
         self._update_trailing_stop(symbol, price, side)
 
-    def _update_trailing_stop(self, symbol: str, price: float, side: str):
+    def _update_trailing_stop(self, symbol: str, price: float, side: str) -> None:
         if side == "long":
             self._trail_prices[symbol] = price * (1 - self.trailing_stop_pct)
         else:
             self._trail_prices[symbol] = price * (1 + self.trailing_stop_pct)
 
-    def update_trailing_stop(self, symbol: str, current_price: float, side: str):
+    def update_trailing_stop(self, symbol: str, current_price: float, side: str) -> None:
         if symbol not in self._entry_prices:
             return
 
@@ -215,6 +145,7 @@ class EnhancedRiskManager:
                 risk_level="high",
             )
 
+        # Delegate equity update (also tracks equity history)
         self.update_equity(equity)
 
         if equity <= 0:
@@ -247,6 +178,7 @@ class EnhancedRiskManager:
                 risk_level="high",
             )
 
+        # Enhanced: Kelly-based position sizing
         if signal.signal_type in (SignalType.BUY, SignalType.SELL):
             position_value = (signal.amount or 0) * signal.price
             kelly_size = self.calculate_kelly_position(signal.symbol, signal.price)
@@ -269,6 +201,7 @@ class EnhancedRiskManager:
                     risk_level="high",
                 )
 
+        # Enhanced: set stop_loss/take_profit directly on signal
         if signal.stop_loss is None and signal.signal_type == SignalType.BUY:
             signal.stop_loss = signal.price * (1 - self.stop_loss_pct)
         if signal.take_profit is None and signal.signal_type == SignalType.BUY:
@@ -290,34 +223,12 @@ class EnhancedRiskManager:
             risk_level=risk_level,
         )
 
-    def check_stop_loss(self, entry_price: float, current_price: float, side: str) -> bool:
-        if side == "long":
-            loss_pct = (entry_price - current_price) / entry_price
-            return loss_pct >= self.stop_loss_pct
-        elif side == "short":
-            loss_pct = (current_price - entry_price) / entry_price
-            return loss_pct >= self.stop_loss_pct
-        return False
-
-    def check_take_profit(self, entry_price: float, current_price: float, side: str) -> bool:
-        if side == "long":
-            profit_pct = (current_price - entry_price) / entry_price
-            return profit_pct >= self.take_profit_pct
-        elif side == "short":
-            profit_pct = (entry_price - current_price) / entry_price
-            return profit_pct >= self.take_profit_pct
-        return False
-
-    def get_status(self) -> dict:
+    def get_status(self) -> dict[str, Any]:
+        # Get base status from parent
+        status = super().get_status()
+        # Add enhanced-specific fields
         var = self.calculate_var()
-        return {
-            "current_equity": self._current_equity,
-            "peak_equity": self._peak_equity,
-            "daily_pnl": self._daily_pnl,
-            "open_orders": self._open_orders_count,
-            "total_exposure": self._total_exposure,
-            "drawdown": (self._peak_equity - self._current_equity) / self._peak_equity if self._peak_equity > 0 else 0,
-            "var_95": var,
-            "circuit_breaker": self._circuit_breaker.state.value,
-            "trade_outcomes_count": len(self._trade_outcomes),
-        }
+        status["var_95"] = var
+        status["circuit_breaker"] = self._circuit_breaker.state.value
+        status["trade_outcomes_count"] = len(self._trade_outcomes)
+        return status

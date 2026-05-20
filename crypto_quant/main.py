@@ -14,25 +14,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config.settings import settings
 from exchange.base import MarketType
 from exchange.ccxt_connector import ExchangeFactory
-from strategy.ma_cross import MACrossStrategy
-from strategy.rsi import RSIStrategy
-from strategy.grid import GridStrategy
+from strategy.registry import StrategyRegistry
+from strategy.ma_cross import MACrossStrategy  # noqa: F401 - triggers auto-registration
+from strategy.rsi import RSIStrategy  # noqa: F401
+from strategy.grid import GridStrategy  # noqa: F401
+from strategy.macd import MACDStrategy  # noqa: F401
 from data.manager import DataManager
 from data.storage import DataStorage
 from backtest.engine import BacktestEngine, print_backtest_result
 from core.engine import TradingEngine
 from utils.logger import logger
+from config.constants import TradingConstants
 
 console = Console()
 
-STRATEGY_MAP = {
-    "ma_cross": MACrossStrategy,
-    "rsi": RSIStrategy,
-    "grid": GridStrategy,
-}
 
-
-def parse_params(params_list):
+def parse_params(params_list: tuple[str, ...]) -> dict[str, int | float | str]:
     params = {}
     if params_list:
         for p in params_list:
@@ -41,7 +38,7 @@ def parse_params(params_list):
                 try:
                     v = float(v) if "." in v else int(v)
                 except ValueError:
-                    pass
+                    logger.warning(f"Parameter '{k}' value '{v}' is not a valid number, using as string")
                 params[k] = v
     return params
 
@@ -55,7 +52,7 @@ def cli():
 @cli.command()
 @click.option("--exchange", "-e", default="binance", help="交易所ID")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot", help="市场类型")
-def markets(exchange, market_type):
+def markets(exchange: str, market_type: str) -> None:
     """列出交易所支持的交易对"""
     mt = MarketType.SPOT if market_type == "spot" else MarketType.SWAP
     try:
@@ -75,9 +72,9 @@ def markets(exchange, market_type):
 
 @cli.command()
 @click.option("--exchange", "-e", default="binance", help="交易所ID")
-@click.option("--symbol", "-s", default="BTC/USDT", help="交易对")
+@click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
-def ticker(exchange, symbol, market_type):
+def ticker(exchange: str, symbol: str, market_type: str) -> None:
     """获取实时行情"""
     mt = MarketType.SPOT if market_type == "spot" else MarketType.SWAP
     try:
@@ -104,11 +101,11 @@ def ticker(exchange, symbol, market_type):
 
 @cli.command()
 @click.option("--exchange", "-e", default="binance", help="交易所ID")
-@click.option("--symbol", "-s", default="BTC/USDT", help="交易对")
+@click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--limit", "-n", default=100, help="K线数量")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
-def fetch(exchange, symbol, timeframe, limit, market_type):
+def fetch(exchange: str, symbol: str, timeframe: str, limit: int, market_type: str) -> None:
     """获取并存储历史K线数据"""
     mt = MarketType.SPOT if market_type == "spot" else MarketType.SWAP
     try:
@@ -122,18 +119,18 @@ def fetch(exchange, symbol, timeframe, limit, market_type):
 
 
 @cli.command()
-@click.option("--strategy", "-st", type=click.Choice(list(STRATEGY_MAP.keys())), default="ma_cross", help="策略")
+@click.option("--strategy", "-st", type=click.Choice(StrategyRegistry.list_ids()), default="ma_cross", help="策略")
 @click.option("--exchange", "-e", default="binance", help="交易所ID")
-@click.option("--symbol", "-s", default="BTC/USDT", help="交易对")
+@click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--capital", "-c", default=10000, type=float, help="初始资金")
 @click.option("--param", "-p", multiple=True, help="策略参数 (key=value)")
-def backtest(strategy, exchange, symbol, timeframe, capital, param):
+def backtest(strategy: str, exchange: str, symbol: str, timeframe: str, capital: float, param: tuple[str, ...]) -> None:
     """运行策略回测"""
     params = parse_params(param)
     params["symbol"] = symbol
 
-    strategy_cls = STRATEGY_MAP[strategy]
+    strategy_cls = StrategyRegistry.get(strategy)
     strat = strategy_cls(**params)
 
     console.print(Panel(f"[bold]Backtest Configuration[/bold]\n"
@@ -165,19 +162,19 @@ def backtest(strategy, exchange, symbol, timeframe, capital, param):
 
 
 @cli.command()
-@click.option("--strategy", "-st", type=click.Choice(list(STRATEGY_MAP.keys())), default="ma_cross", help="策略")
+@click.option("--strategy", "-st", type=click.Choice(StrategyRegistry.list_ids()), default="ma_cross", help="策略")
 @click.option("--exchange", "-e", default="binance", help="交易所ID")
-@click.option("--symbol", "-s", default="BTC/USDT", help="交易对")
+@click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
 @click.option("--dry-run/--live", default=True, help="模拟盘/实盘")
 @click.option("--param", "-p", multiple=True, help="策略参数 (key=value)")
-def trade(strategy, exchange, symbol, timeframe, market_type, dry_run, param):
+def trade(strategy: str, exchange: str, symbol: str, timeframe: str, market_type: str, dry_run: bool, param: tuple[str, ...]) -> None:
     """启动自动交易"""
     params = parse_params(param)
     mt = MarketType.SPOT if market_type == "spot" else MarketType.SWAP
 
-    strategy_cls = STRATEGY_MAP[strategy]
+    strategy_cls = StrategyRegistry.get(strategy)
     strat = strategy_cls(**params)
 
     mode = "DRY RUN (模拟盘)" if dry_run else "LIVE (实盘)"
@@ -214,20 +211,20 @@ def trade(strategy, exchange, symbol, timeframe, market_type, dry_run, param):
 
 
 @cli.command()
-@click.option("--strategy", "-st", type=click.Choice(list(STRATEGY_MAP.keys())), default="ma_cross", help="策略")
+@click.option("--strategy", "-st", type=click.Choice(StrategyRegistry.list_ids()), default="ma_cross", help="策略")
 @click.option("--exchange", "-e", default="binance", help="交易所ID")
-@click.option("--symbol", "-s", default="BTC/USDT", help="交易对")
+@click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
 @click.option("--dry-run/--live", default=True)
 @click.option("--param", "-p", multiple=True, help="策略参数 (key=value)")
-def signal(strategy, exchange, symbol, timeframe, market_type, dry_run, param):
+def signal(strategy: str, exchange: str, symbol: str, timeframe: str, market_type: str, dry_run: bool, param: tuple[str, ...]) -> None:
     """获取当前策略信号（单次执行）"""
     params = parse_params(param)
     params["symbol"] = symbol
     mt = MarketType.SPOT if market_type == "spot" else MarketType.SWAP
 
-    strategy_cls = STRATEGY_MAP[strategy]
+    strategy_cls = StrategyRegistry.get(strategy)
     strat = strategy_cls(**params)
 
     try:
@@ -259,7 +256,7 @@ def signal(strategy, exchange, symbol, timeframe, market_type, dry_run, param):
 
 
 @cli.command()
-def status():
+def status() -> None:
     """显示系统状态"""
     table = Table(title="System Status")
     table.add_column("Component", style="cyan")

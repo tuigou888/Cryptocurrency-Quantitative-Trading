@@ -94,7 +94,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(t, i) in bundle.trades" :key="i">
+              <tr v-for="t in bundle.trades" :key="t.id">
                 <td>{{ t.entry_time }}</td>
                 <td>{{ t.exit_time }}</td>
                 <td :class="t.side === 'long' ? 'positive' : 'negative'">
@@ -123,11 +123,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, onUnmounted, computed } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
+import type { BundleResponse } from '@shared/types';
 
 const STRATEGY_PARAMS: Record<string, Array<{ key: string; label: string; type: string; min?: number; max?: number; step?: number }>> = {
   ma_cross: [
@@ -154,9 +155,14 @@ const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
 const strategy = ref('ma_cross');
 const params = ref<Record<string, number>>(DEFAULT_PARAMS.ma_cross);
 const loading = ref(false);
-const bundle = ref<any>(null);
+const bundle = ref<BundleResponse | null>(null);
 const days = ref(60);
 const capital = ref(10000);
+const abortController = new AbortController();
+
+onUnmounted(() => {
+  abortController.abort();
+});
 
 const currentParams = computed(() => STRATEGY_PARAMS[strategy.value] || []);
 
@@ -175,8 +181,8 @@ async function loadBundle() {
       strategy_id: strategy.value,
       days: days.value,
       capital: capital.value,
-    }) as any;
-    bundle.value = res.data;
+    }, abortController.signal);
+    bundle.value = res.data as BundleResponse;
   } catch (e) {
     console.error('回测失败:', e);
     bundle.value = null;

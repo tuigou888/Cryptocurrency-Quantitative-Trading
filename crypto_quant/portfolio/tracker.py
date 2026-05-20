@@ -1,10 +1,12 @@
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Any
 
 from exchange.base import AccountInfo, Balance, Position, MarketType
 from exchange.ccxt_connector import ExchangeFactory
 from utils.logger import logger
+from config.settings import settings
 
 
 @dataclass
@@ -12,21 +14,24 @@ class PortfolioSnapshot:
     timestamp: datetime
     total_equity: float
     available_balance: float
-    positions: list = field(default_factory=list)
+    positions: list[Position] = field(default_factory=list)
     unrealized_pnl: float = 0.0
+    is_stale: bool = False
 
 
 class PortfolioTracker:
-    def __init__(self, exchange_id: str, market_type: MarketType = MarketType.SPOT):
+    def __init__(self, exchange_id: str, market_type: MarketType = MarketType.SPOT,
+                 initial_capital: Optional[float] = None):
         self.exchange_id = exchange_id
         self.market_type = market_type
         self._connector = None
-        self._snapshots = []
+        self._snapshots = deque(maxlen=10000)
         self._positions = {}
         self._balances = {}
+        self._last_known_equity = initial_capital or settings.backtest.get("initial_capital", 10000)
 
     @property
-    def connector(self):
+    def connector(self) -> Any:
         if self._connector is None:
             self._connector = ExchangeFactory.create(self.exchange_id, self.market_type)
         return self._connector
@@ -50,13 +55,23 @@ class PortfolioTracker:
                 available_balance=account.available_margin,
                 positions=positions,
                 unrealized_pnl=account.unrealized_pnl,
+                is_stale=False,
             )
             self._snapshots.append(snapshot)
+            self._last_known_equity = account.total_equity
             return snapshot
 
         except Exception as e:
-            logger.error(f"Failed to update portfolio: {e}")
-            return PortfolioSnapshot(timestamp=datetime.now(), total_equity=0, available_balance=0)
+            logger.warning(
+                f"Failed to update portfolio (returning last known equity "
+                f"{self._last_known_equity:.2f}): {e}"
+            )
+            return PortfolioSnapshot(
+                timestamp=datetime.now(),
+                total_equity=self._last_known_equity,
+                available_balance=0,
+                is_stale=True,
+            )
 
     def get_balance(self, currency: str = "USDT") -> Optional[Balance]:
         return self._balances.get(currency)
@@ -74,7 +89,7 @@ class PortfolioTracker:
             return self._snapshots[-1].available_balance
         return 0.0
 
-    def get_performance_summary(self) -> dict:
+    def get_performance_summary(self) -> dict[str, Any]:
         if len(self._snapshots) < 2:
             return {"total_return": 0, "total_return_pct": 0}
 
@@ -97,5 +112,5 @@ class PortfolioTracker:
             "snapshots_count": len(self._snapshots),
         }
 
-    def get_snapshot_history(self, limit: int = 100) -> list:
+    def get_snapshot_history(self, limit: int = 100) -> list[PortfolioSnapshot]:
         return self._snapshots[-limit:]

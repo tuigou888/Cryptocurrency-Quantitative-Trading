@@ -1,0 +1,9 @@
+{
+  "id": "T-485238df-3df3-485e-a79c-9db2b07a4a83",
+  "subject": "P2-12: Consolidate metrics dict construction",
+  "description": "Add result_to_metrics function to dashboard/constants.py. Update route files to use it.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50108efffe6rCEl2hDZ4Er3s"
+}

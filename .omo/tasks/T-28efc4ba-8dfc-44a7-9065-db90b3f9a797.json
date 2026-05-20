@@ -1,0 +1,9 @@
+{
+  "id": "T-28efc4ba-8dfc-44a7-9065-db90b3f9a797",
+  "subject": "P2-6: Bound Equity Curve in BacktestEngine",
+  "description": "Add BoundedList class and use it in backtest engine to cap equity_curve at 10000 points",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50181fcffef34U75PsLwrE8g"
+}

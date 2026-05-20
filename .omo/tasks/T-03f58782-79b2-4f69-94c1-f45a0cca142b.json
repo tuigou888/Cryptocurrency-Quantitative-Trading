@@ -1,0 +1,10 @@
+{
+  "id": "T-03f58782-79b2-4f69-94c1-f45a0cca142b",
+  "subject": "Add caching to all chart_api.py endpoints",
+  "description": "Wrap all 9 endpoints in chart_api.py with cache get/set logic",
+  "status": "completed",
+  "activeForm": "Adding caching to chart API endpoints",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c6ee9b99ffectKSSOoYfrp0Sc"
+}

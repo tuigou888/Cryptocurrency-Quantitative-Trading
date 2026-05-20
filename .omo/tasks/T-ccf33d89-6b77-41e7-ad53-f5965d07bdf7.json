@@ -1,0 +1,10 @@
+{
+  "id": "T-ccf33d89-6b77-41e7-ad53-f5965d07bdf7",
+  "subject": "P3-8: Fix v-for Index as Key",
+  "description": "Replace :key=\"i\" with :key=\"t.id\" or unique identifier in BacktestPage.vue and LiveTradingPage.vue",
+  "status": "completed",
+  "activeForm": "Fixing v-for index as key",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c4ffffc0ffejOwCI0sempbEPR"
+}

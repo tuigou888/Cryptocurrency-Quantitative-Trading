@@ -50,8 +50,13 @@ import PlotlyChart from '@components/PlotlyChart.vue';
 import MetricCard from '@components/MetricCard.vue';
 import Icons from '@components/Icons.vue';
 
-const klineChart = ref<any>(null);
-const monthlyChart = ref<any>(null);
+interface PlotlyChartSpec {
+  data: Record<string, unknown>[]
+  layout: Record<string, unknown>
+}
+
+const klineChart = ref<PlotlyChartSpec | null>(null);
+const monthlyChart = ref<PlotlyChartSpec | null>(null);
 const currentPrice = ref(0);
 const priceDelta = ref(0);
 const dailyReturn = ref(0);
@@ -85,7 +90,7 @@ function generateDates(startDate: string, days: number): string[] {
   return dates;
 }
 
-function generateKlineData(): any {
+function generateKlineData(): PlotlyChartSpec {
   const dates = generateDates('2024-01-01', 120);
   const opens: number[] = [];
   const highs: number[] = [];
@@ -179,7 +184,7 @@ function generateKlineData(): any {
   };
 }
 
-function generateMonthlyData(): any {
+function generateMonthlyData(): PlotlyChartSpec {
   const months = ['2024-01', '2024-02', '2024-03', '2024-04', '2024-05', '2024-06',
                   '2024-07', '2024-08', '2024-09', '2024-10', '2024-11', '2024-12'];
 
@@ -231,14 +236,16 @@ function generateNewData() {
   klineChart.value = generateKlineData();
   monthlyChart.value = generateMonthlyData();
 
-  const lastKline = klineChart.value.data[0];
-  currentPrice.value = lastKline.close[lastKline.close.length - 1];
+  const lastKline = klineChart.value?.data[0] as Record<string, unknown>;
+  const closes = lastKline?.close as number[];
+  currentPrice.value = closes[closes.length - 1];
 
   const dailyChange = (Math.random() - 0.48) * 5;
   dailyReturn.value = parseFloat(dailyChange.toFixed(2));
 
-  const monthlyData = monthlyChart.value.data[0];
-  monthlyReturn.value = monthlyData.y[monthlyData.y.length - 1];
+  const monthlyData = monthlyChart.value?.data[0] as Record<string, unknown>;
+  const yData = monthlyData?.y as number[];
+  monthlyReturn.value = yData[yData.length - 1];
 
   priceDelta.value = dailyReturn.value;
   sharpeRatio.value = parseFloat((Math.random() * 2 + 0.5).toFixed(2));

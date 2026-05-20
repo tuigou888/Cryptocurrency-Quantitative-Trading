@@ -99,52 +99,63 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import Icons from '@components/Icons.vue';
 import { exchangeApi } from '@shared/api';
+import type { ExchangeConfig } from '@shared/types';
+import { useToast } from '@composables/useToast';
 
-const exchanges = ref<any[]>([]);
+const { success, error: showError } = useToast();
+
+const exchanges = ref<ExchangeConfig[]>([]);
 const loading = ref(true);
 const showAdd = ref(false);
 const form = ref({ name: '', exchange_id: 'binance', api_key: '', secret: '' });
+const abortController = new AbortController();
+
+onUnmounted(() => {
+  abortController.abort();
+});
 
 async function loadExchanges() {
   loading.value = true;
-  try { 
-    exchanges.value = await exchangeApi.listExchanges() || []; 
-  } catch (e) { 
-    console.error(e); 
-  } finally { 
-    loading.value = false; 
+  try {
+    exchanges.value = await exchangeApi.listExchanges(abortController.signal) || [];
+  } catch (e) {
+    console.error(e);
+  } finally {
+    loading.value = false;
   }
 }
 
 async function saveExchange() {
-  try { 
-    if (form.value.name) { 
-      await exchangeApi.createExchange(form.value); 
-      showAdd.value = false; 
-      loadExchanges(); 
-    } 
-  } catch (e: any) { 
-    alert('失败: ' + (e.error || e.message)); 
+  try {
+    if (form.value.name) {
+      await exchangeApi.createExchange(form.value, abortController.signal);
+      showAdd.value = false;
+      loadExchanges();
+      success('交易所添加成功');
+    }
+  } catch (e: unknown) {
+    const err = e as Record<string, string>
+    showError('失败: ' + (err.error || err.message || '未知错误'));
   }
 }
 
-async function delEx(id: string) { 
-  if (confirm('确定删除该交易所配置?')) { 
-    await exchangeApi.deleteExchange(id); 
-    loadExchanges(); 
-  } 
+async function delEx(id: string) {
+  await exchangeApi.deleteExchange(id, abortController.signal);
+  loadExchanges();
+  success('交易所已删除');
 }
 
-async function testConn(id: string) { 
-  try { 
-    const res: any = await exchangeApi.testConnection(id); 
-    alert(res.message || '连接成功'); 
-  } catch (e: any) { 
-    alert('连接失败: ' + (e.error || e.message)); 
-  } 
+async function testConn(id: string) {
+  try {
+    await exchangeApi.testConnection(id);
+    success('连接测试成功');
+  } catch (e: unknown) {
+    const err = e as Record<string, string>
+    showError('连接失败: ' + (err.error || err.message || '未知错误'));
+  }
 }
 
 onMounted(() => { loadExchanges(); });

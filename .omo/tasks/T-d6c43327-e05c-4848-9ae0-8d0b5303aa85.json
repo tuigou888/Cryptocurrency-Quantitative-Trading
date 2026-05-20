@@ -1,0 +1,9 @@
+{
+  "id": "T-d6c43327-e05c-4848-9ae0-8d0b5303aa85",
+  "subject": "Create shared/types.ts with all interfaces",
+  "description": "Create frontend/src/shared/types.ts with MetricData, TradeData, BundleResponse, ApiResponse, ChartData, ExchangeConfig, OrderData, SystemConfigData, BacktestParams, SandboxBalance, SandboxOrder, SandboxPosition, CompareStrategy, RiskSummary, RiskMetric, and Window Plotly declaration",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab6ddc4ffeKPuifomK3yO1Yn"
+}

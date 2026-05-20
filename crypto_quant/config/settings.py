@@ -1,4 +1,5 @@
 import os
+import threading
 import yaml
 from pathlib import Path
 from dotenv import load_dotenv
@@ -28,11 +29,14 @@ def _resolve_dict(d):
 
 class Settings:
     _instance = None
+    _lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._loaded = False
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
+                    cls._instance._loaded = False
         return cls._instance
 
     def __init__(self):

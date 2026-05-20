@@ -2,9 +2,10 @@ import pandas as pd
 import numpy as np
 
 from strategy.base import BaseStrategy, Signal, SignalType
+from config.constants import TradingConstants
 
 
-class GridStrategy(BaseStrategy):
+class GridStrategy(BaseStrategy, strategy_id="grid", display_name="网格交易"):
     def __init__(self, grid_num: int = 10, grid_range_pct: float = 0.05,
                  amount_per_grid: float = 0.001, **kwargs):
         super().__init__(
@@ -42,11 +43,11 @@ class GridStrategy(BaseStrategy):
 
     def generate_signal(self, data: pd.DataFrame) -> Signal:
         if not self._grid_levels or data.empty:
-            return Signal(signal_type=SignalType.HOLD, symbol="", price=0)
+            return self._default_hold_signal()
 
         current = data.iloc[-1]
         price = current["close"]
-        symbol = self.params.get("symbol", "BTC/USDT")
+        symbol = self._resolve_symbol()
         amount = self.params["amount_per_grid"]
 
         for i in range(len(self._grid_levels) - 1):
@@ -78,7 +79,7 @@ class GridStrategy(BaseStrategy):
                         )
                 break
 
-        return Signal(signal_type=SignalType.HOLD, symbol=symbol, price=price)
+        return self._default_hold_signal(symbol=symbol, price=price)
 
     def reset(self):
         super().reset()

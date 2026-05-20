@@ -1,0 +1,10 @@
+{
+  "id": "T-32073a08-ebbb-4c11-8e85-37b3082b0cc5",
+  "subject": "P1-10: Add error handling to DataManager",
+  "description": "Wrap fetch_and_store, get_latest_candles, get_historical_data in try/except. Add last_error property and is_healthy method",
+  "status": "completed",
+  "activeForm": "Adding error handling to DataManager",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5028581ffe4nOShWJFLoHrK7"
+}

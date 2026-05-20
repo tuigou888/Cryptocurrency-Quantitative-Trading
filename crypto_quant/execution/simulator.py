@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from exchange.base import OrderSide, OrderType, OrderStatus
+from config.constants import ExecutionConstants
 
 
 class FillModel(Enum):
@@ -54,10 +55,10 @@ class ExecutionSimulator:
     def __init__(
         self,
         exchange_id: str = "binance",
-        latency_ms: float = 50.0,
+        latency_ms: float = ExecutionConstants.DEFAULT_LATENCY_MS,
         latency_std_ms: float = 20.0,
-        market_impact_factor: float = 0.1,
-        fill_probability: float = 0.95,
+        market_impact_factor: float = ExecutionConstants.MARKET_IMPACT_MULTIPLIER,
+        fill_probability: float = ExecutionConstants.ORDER_FILL_PROBABILITY,
     ):
         self.exchange_id = exchange_id
         self.latency_ms = latency_ms
@@ -110,7 +111,7 @@ class ExecutionSimulator:
     ) -> ExecutionResult:
         import random
 
-        if random.random() > self.fill_probability * 0.8:
+        if random.random() > self.fill_probability * ExecutionConstants.LIMIT_ORDER_FILL_PROBABILITY:
             return ExecutionResult(
                 executed_price=price,
                 executed_amount=0,
@@ -181,7 +182,7 @@ class ExecutionSimulator:
         if random.random() > self.fill_probability:
             return ExecutionResult(
                 executed_price=executed_price,
-                executed_amount=amount * random.uniform(0.3, 0.9),
+                executed_amount=amount * random.uniform(ExecutionConstants.PARTIAL_FILL_MIN, ExecutionConstants.PARTIAL_FILL_MAX),
                 slippage_bps=slippage_bps + market_impact_bps,
                 commission=commission,
                 market_impact=market_impact_bps,
@@ -211,7 +212,7 @@ class ExecutionSimulator:
             return 0.0
 
         cumulative_volume = np.cumsum(depth)
-        notional = amount * 1000
+        notional = amount * ExecutionConstants.SLIPPAGE_NOTIONAL_MULTIPLIER
         slippage = 0.0
         remaining = notional
 
@@ -219,18 +220,18 @@ class ExecutionSimulator:
             if remaining <= 0:
                 break
             filled = min(remaining, vol)
-            slippage += filled * (i + 1) * 0.1
+            slippage += filled * (i + 1) * ExecutionConstants.SLIPPAGE_LEVEL_MULTIPLIER
             remaining -= filled
 
         base_slippage = slippage / notional * 10000 if notional > 0 else 0
-        return min(base_slippage, 100)
+        return min(base_slippage, ExecutionConstants.MAX_SLIPPAGE_BPS)
 
     def _default_liquidity_profile(self, price: float) -> LiquidityProfile:
-        levels = 20
-        base_vol = 100.0
-        bid_depth = np.array([base_vol * np.exp(-0.1 * i) for i in range(levels)])
-        ask_depth = np.array([base_vol * np.exp(-0.1 * i) for i in range(levels)])
-        spread_bps = 5.0
+        levels = ExecutionConstants.DEFAULT_LIQUIDITY_LEVELS
+        base_vol = ExecutionConstants.DEFAULT_BASE_VOLUME
+        bid_depth = np.array([base_vol * np.exp(-ExecutionConstants.DEPTH_DECAY_RATE * i) for i in range(levels)])
+        ask_depth = np.array([base_vol * np.exp(-ExecutionConstants.DEPTH_DECAY_RATE * i) for i in range(levels)])
+        spread_bps = ExecutionConstants.DEFAULT_SPREAD_BPS
         return LiquidityProfile(
             bid_depth=bid_depth,
             ask_depth=ask_depth,
@@ -246,8 +247,8 @@ class ExecutionSimulator:
         """从交易所订单簿构建流动性画像"""
         bid_depth = np.array([float(b.get("quantity", 0)) for b in bids[:20]])
         ask_depth = np.array([float(a.get("quantity", 0)) for a in asks[:20]])
-        best_bid = float(bids[0]["price"]) if bids else mid_price * 0.999
-        best_ask = float(asks[0]["price"]) if asks else mid_price * 1.001
+        best_bid = float(bids[0]["price"]) if bids else mid_price * ExecutionConstants.BID_PRICE_OFFSET
+        best_ask = float(asks[0]["price"]) if asks else mid_price * ExecutionConstants.ASK_PRICE_OFFSET
         spread_bps = abs(best_ask - best_bid) / mid_price * 10000
         return LiquidityProfile(
             bid_depth=bid_depth,

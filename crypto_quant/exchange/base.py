@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Any
 
 
 class OrderSide(Enum):
@@ -70,7 +70,7 @@ class Order:
     cost: float = 0.0
     timestamp: datetime = field(default_factory=datetime.now)
     exchange: str = ""
-    params: dict = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -96,7 +96,7 @@ class Balance:
 
 @dataclass
 class AccountInfo:
-    balances: list = field(default_factory=list)
+    balances: list[Balance] = field(default_factory=list)
     total_equity: float = 0.0
     available_margin: float = 0.0
     unrealized_pnl: float = 0.0
@@ -108,16 +108,16 @@ class BaseExchange(ABC):
         pass
 
     @abstractmethod
-    def get_ohlcv(self, symbol: str, timeframe: str = "1h", limit: int = 100) -> list:
+    def get_ohlcv(self, symbol: str, timeframe: str = "1h", limit: int = 100) -> list[OHLCV]:
         pass
 
     @abstractmethod
-    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+    def get_order_book(self, symbol: str, limit: int = 20) -> dict[str, Any]:
         pass
 
     @abstractmethod
     def create_order(self, symbol: str, side: OrderSide, order_type: OrderType,
-                     amount: float, price: Optional[float] = None, params: dict = None) -> Order:
+                     amount: float, price: Optional[float] = None, params: Optional[dict[str, Any]] = None) -> Order:
         pass
 
     @abstractmethod
@@ -129,11 +129,11 @@ class BaseExchange(ABC):
         pass
 
     @abstractmethod
-    def get_orders(self, symbol: str) -> list:
+    def get_orders(self, symbol: str) -> list[Order]:
         pass
 
     @abstractmethod
-    def get_open_orders(self, symbol: str) -> list:
+    def get_open_orders(self, symbol: str) -> list[Order]:
         pass
 
     @abstractmethod
@@ -141,7 +141,7 @@ class BaseExchange(ABC):
         pass
 
     @abstractmethod
-    def get_positions(self, symbols: list = None) -> list:
+    def get_positions(self, symbols: Optional[list[str]] = None) -> list[Position]:
         pass
 
     @abstractmethod
@@ -149,5 +149,5 @@ class BaseExchange(ABC):
         pass
 
     @abstractmethod
-    def get_markets(self) -> list:
+    def get_markets(self) -> list[dict[str, Any]]:
         pass

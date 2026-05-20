@@ -1,0 +1,12 @@
+{
+  "id": "T-f281177e-7803-4bc0-b266-6764a92f8b4a",
+  "subject": "Update strategy/base.py with __init_subclass__ hook",
+  "description": "Add __init_subclass__ to BaseStrategy that delegates to StrategyRegistry",
+  "status": "completed",
+  "activeForm": "Updating BaseStrategy",
+  "blocks": [],
+  "blockedBy": [
+    "T-1"
+  ],
+  "threadID": "ses_1cac2dc76ffe5I2EJBcTu7VlOy"
+}

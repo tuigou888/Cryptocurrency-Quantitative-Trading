@@ -3,9 +3,10 @@ import numpy as np
 from typing import Any
 
 from strategy.base import BaseStrategy, Signal, SignalType, OrderType
+from config.constants import TradingConstants
 
 
-class MACrossStrategy(BaseStrategy):
+class MACrossStrategy(BaseStrategy, strategy_id="ma_cross", display_name="MA均线交叉"):
     def __init__(self, fast_period: int = 10, slow_period: int = 30, **kwargs: Any) -> None:
         super().__init__(
             name="MA_Cross",
@@ -27,15 +28,16 @@ class MACrossStrategy(BaseStrategy):
         return df
 
     def generate_signal(self, data: pd.DataFrame) -> Signal:
-        if len(data) < self.params["slow_period"] + 1:
-            return Signal(signal_type=SignalType.HOLD, symbol="", price=0)
+        min_bars = self.params["slow_period"] + 1
+        if self._check_insufficient_data(data, min_bars):
+            return self._default_hold_signal()
 
         current = data.iloc[-1]
         prev = data.iloc[-2]
-        symbol = self.params.get("symbol", "BTC/USDT")
+        symbol = self._resolve_symbol()
 
         if pd.isna(current["ma_diff"]) or pd.isna(prev["ma_diff"]):
-            return Signal(signal_type=SignalType.HOLD, symbol=symbol, price=current["close"])
+            return self._default_hold_signal(symbol=symbol, price=current["close"])
 
         golden_cross = prev["ma_diff"] <= 0 and current["ma_diff"] > 0
         death_cross = prev["ma_diff"] >= 0 and current["ma_diff"] < 0
@@ -57,4 +59,4 @@ class MACrossStrategy(BaseStrategy):
                 confidence=min(abs(current["ma_diff"]) / current["close"] * 100, 1.0),
             )
 
-        return Signal(signal_type=SignalType.HOLD, symbol=symbol, price=current["close"])
+        return self._default_hold_signal(symbol=symbol, price=current["close"])

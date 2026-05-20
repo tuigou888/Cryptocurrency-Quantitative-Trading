@@ -1,0 +1,10 @@
+{
+  "id": "T-8bf7461b-f788-45d9-88e2-8f5b4ba5b23b",
+  "subject": "P3-7: Fix Type Narrowing Issues",
+  "description": "Change TradeData.side from string to 'long' | 'short', add id: string to TradeData interface, update components that use these types",
+  "status": "completed",
+  "activeForm": "Fixing type narrowing issues in types.ts",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c4ffffc0ffejOwCI0sempbEPR"
+}

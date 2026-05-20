@@ -1,0 +1,9 @@
+{
+  "id": "T-e915ec10-8c25-4f25-9d78-045007312087",
+  "subject": "P1-8: Make CircuitBreaker Thread-Safe",
+  "description": "Add threading.Lock to CircuitBreaker for thread-safe state mutations",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c502e9a6ffew4sC4kx8B4l7pb"
+}

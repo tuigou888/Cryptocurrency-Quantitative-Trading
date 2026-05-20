@@ -1,0 +1,9 @@
+{
+  "id": "T-04d786db-62bb-47f1-86e3-0275fb0fb5cc",
+  "subject": "P2-15: Consolidate strategy boilerplate helpers",
+  "description": "Add helper methods to strategy/base.py. Update all strategy implementations to use them.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50108efffe6rCEl2hDZ4Er3s"
+}

@@ -1,17 +1,15 @@
 # CryptoQuant 前端架构文档
 
-## 📐 Vue 3 + React 18 双框架架构
+## Vue 3 + TypeScript + ECharts 架构
 
 ### 技术栈
 
 | 技术 | 用途 | 版本 |
 |------|------|------|
-| **Vue 3** | 展示分析模块 | 3.4.x |
-| **React 18** | 核心交易模块 | 18.2.x |
+| **Vue 3** | 前端框架 | 3.4.x |
 | **Vite 5** | 构建工具 | 5.0.x |
-| **Vue Router** | Vue路由 | 4.2.x |
-| **React Router** | React路由 | 6.21.x |
-| **Plotly.js** | 图表库 | 2.27.x |
+| **Vue Router** | 路由管理 | 4.2.x |
+| **ECharts** | 图表渲染 | 5.5.x |
 | **Axios** | HTTP客户端 | 1.6.x |
 | **Mitt** | 事件总线 | 3.0.x |
 | **TypeScript** | 类型安全 | 5.3.x |
@@ -26,16 +24,16 @@
 ├────────────────────────────────────────────────────────────────────┤
 │  ┌──────────────────────────────────────────────────────────────┐  │
 │  │                      共享层 (Shared)                          │  │
-│  │  ┌────────────┐  ┌────────────┐  ┌────────────┐           │  │
-│  │  │ EventBus   │  │ SharedStore│  │ API Client │           │  │
-│  │  │ (mitt)     │  │(localStorage│  │ (axios)    │           │  │
-│  │  └────────────┘  └────────────┘  └────────────┘           │  │
+│  │  ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌────────┐ │  │
+│  │  │ EventBus   │  │ SharedStore│  │ API Client │  │ChartAPI│ │  │
+│  │  │ (mitt)     │  │(localStorage│  │ (axios)    │  │(v1)    │ │  │
+│  │  └────────────┘  └────────────┘  └────────────┘  └────────┘ │  │
 │  └──────────────────────────┬───────────────────────────────────┘  │
 │                             │                                      │
 │  ┌──────────────────────────┴───────────────────────────────────┐  │
 │  │                    框架桥接层 (Bridge)                         │  │
 │  │  ┌─────────────────────────────────────────────────────────┐ │  │
-│  │  │  main.ts - 页面注册表、Vue/React挂载/卸载管理             │ │  │
+│  │  │  main.ts - 页面注册表、Vue挂载管理                       │ │  │
 │  │  └─────────────────────────────────────────────────────────┘ │  │
 │  └──────────────────────────┬───────────────────────────────────┘  │
 │                             │                                      │
@@ -49,12 +47,15 @@
 │  └──────────────────────────────────────────────────────────────┘  │
 │                                                                     │
 │  ┌──────────────────────────────────────────────────────────────┐  │
-│  │                 React 18 页面层 (核心交易)                      │  │
-│  │  ┌──────────┐  ┌──────────┐  ┌──────────┐                    │  │
-│  │  │ Backtest │  │   Live   │  │ Sandbox  │                    │  │
-│  │  │ 回测分析 │  │ 实时交易 │  │ 虚拟盘   │                    │  │
-│  │  └──────────┘  └──────────┘  └──────────┘                    │  │
-│  │  特点: 复杂状态管理, 表单交互, 适合React+Hooks                   │  │
+│  │                 组件层 (Components)                             │  │
+│  │  ┌────────────┐  ┌────────────┐  ┌────────────┐              │  │
+│  │  │ QuantChart │  │ PlotlyChart│  │ MetricCard │              │  │
+│  │  │ (ECharts)  │  │ (Legacy)   │  │ (指标卡片)  │              │  │
+│  │  └────────────┘  └────────────┘  └────────────┘              │  │
+│  │  ┌────────────┐  ┌────────────┐  ┌────────────┐              │  │
+│  │  │ Icons.vue  │  │ Sidebar.vue│  │ 其他组件    │              │  │
+│  │  │ (SVG图标)   │  │ (侧边栏)   │  │            │              │  │
+│  │  └────────────┘  └────────────┘  └────────────┘              │  │
 │  └──────────────────────────────────────────────────────────────┘  │
 └────────────────────────────────────────────────────────────────────┘
 ```
@@ -69,19 +70,21 @@ frontend/
 ├── tsconfig.json                       # TypeScript配置
 │
 ├── src/
-│   ├── main.ts                         # 应用入口(桥接层)
+│   ├── main.ts                         # 应用入口
 │   ├── App.vue                         # Vue主组件(布局+导航)
 │   │
 │   ├── shared/                         # 共享模块
-│   │   ├── eventBus.ts                 # 跨框架事件总线
-│   │   ├── sharedStore.ts              # 跨框架状态存储
-│   │   └── api.ts                      # API服务层
+│   │   ├── eventBus.ts                 # 跨组件事件总线
+│   │   ├── sharedStore.ts              # 跨组件状态存储
+│   │   ├── api.ts                      # 旧版API服务层 (Plotly格式)
+│   │   └── chartApi.ts                 # v1图表API服务层 (ECharts格式)
 │   │
 │   ├── components/                     # 共享Vue组件
 │   │   ├── Icons.vue                   # SVG图标组件
 │   │   ├── Sidebar.vue                 # 侧边栏导航
 │   │   ├── MetricCard.vue              # 指标卡片
-│   │   └── PlotlyChart.vue            # Plotly图表容器
+│   │   ├── QuantChart.vue              # ECharts通用图表组件
+│   │   └── PlotlyChart.vue             # Plotly图表组件 (保留兼容)
 │   │
 │   ├── vue/                            # Vue 3页面
 │   │   └── pages/
@@ -96,12 +99,115 @@ frontend/
 │   └── styles/
 │       └── global.css                  # 全局样式(设计系统)
 │
+├── public/                             # 静态资源
+│   └── demo.html                       # ECharts独立验证页
+│
 └── tests/                              # 测试文件
 ```
 
 ---
 
-## 🎨 设计系统
+## 图表架构
+
+### 数据流
+
+```
+┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+│  Python后端   │────▶│ 标准化JSON   │────▶│  ECharts前端  │
+│ chart_service│     │ {type, axis, │     │ QuantChart.vue│
+│              │     │  series, ...}│     │              │
+└──────────────┘     └──────────────┘     └──────────────┘
+```
+
+### 标准化JSON Schema
+
+```typescript
+interface ChartData {
+  chart_type: string        // 'equity_curve' | 'drawdown' | 'heatmap' | ...
+  title: string
+  subtitle: string
+  x_axis: {
+    type: 'datetime' | 'category' | 'value'
+    data: any[]
+  }
+  series: Array<{
+    name: string
+    type: 'line' | 'bar' | 'candlestick' | 'heatmap'
+    data: any[]
+    smooth?: boolean
+    symbol?: string
+    lineStyle?: object
+    areaStyle?: object
+    itemStyle?: object
+    yAxisIndex?: number
+    // ... 其他ECharts支持的属性
+  }>
+  annotations: Array<{
+    type: string
+    x?: any
+    y?: number
+    text?: string
+  }>
+}
+```
+
+### QuantChart 组件
+
+```vue
+<template>
+  <QuantChart
+    :chartData="equityData"      <!-- 标准化JSON数据 -->
+    title="权益曲线"              <!-- 图表标题 -->
+    height="400px"                <!-- 高度 -->
+    :loading="loading"            <!-- 加载状态 -->
+    :largeThreshold="5000"        <!-- 大数据阈值 -->
+    @retry="reloadData"           <!-- 重试事件 -->
+  />
+</template>
+```
+
+**支持的图表类型映射:**
+
+| chart_type | ECharts类型 | 特性 |
+|-----------|------------|------|
+| `equity_curve` | line + area | 渐变填充、基准线、markLine |
+| `drawdown` | line | 负值区域、红色填充 |
+| `monthly_heatmap` | heatmap | visualMap、红涨绿跌 |
+| `pnl_distribution` | bar + line | 双Y轴、频次+累计 |
+| `daily_returns` | bar | 正负分色 |
+| `kline` | candlestick + bar | 双grid、成交量 |
+| `compare_return` | bar | 多策略对比 |
+| `compare_equity` | line | 多线对比 |
+| `return_distribution` | bar | 均值markLine |
+| `rolling_sharpe` | line | 阈值markLine |
+
+### API 客户端
+
+```typescript
+// chartApi.ts - v1图表API
+import { chartApi } from '@shared/chartApi'
+
+// 单个图表
+const equity = await chartApi.getEquityCurve({
+  strategy_id: 'ma_cross',
+  days: 60,
+  capital: 10000,
+  downsample: 2000,    // LTTB降采样
+})
+
+// 捆绑包 (推荐，减少请求)
+const bundle = await chartApi.getBundle({
+  strategy_id: 'ma_cross',
+  days: 60,
+  capital: 10000,
+})
+// bundle.data 包含: metrics, equity_curve, drawdown,
+// monthly_heatmap, pnl_distribution, kline, trades
+```
+
+---
+
+## 设计系统
 
 ### 设计令牌
 
@@ -190,21 +296,21 @@ frontend/
 
 ---
 
-### 通信机制
+## 通信机制
 
-#### 1. EventBus (跨框架事件)
+### 1. EventBus (跨组件事件)
 
 ```typescript
-// 发布事件 (任何框架)
+// 发布事件
 EventBus.emit('strategy:selected', { name: 'MA_Cross', params: {...} });
 
-// 订阅事件 (任何框架)
+// 订阅事件
 EventBus.on('strategy:selected', (data) => {
   console.log('Strategy selected:', data);
 });
 ```
 
-#### 2. SharedStore (跨框架状态)
+### 2. SharedStore (跨组件状态)
 
 ```typescript
 // 设置状态
@@ -218,9 +324,9 @@ sharedStore.subscribe('selectedStrategy', (state) => {
 
 ---
 
-### 开发规范
+## 开发规范
 
-#### Vue组件规范
+### Vue组件规范
 
 ```vue
 <template>
@@ -252,32 +358,9 @@ onMounted(() => { loadData(); });
 </style>
 ```
 
-#### React组件规范
-
-```tsx
-import React, { useState, useEffect } from 'react';
-import Icons from '@components/Icons.vue';
-
-interface Props {
-  symbol: string;
-}
-
-const Component: React.FC<Props> = ({ symbol }) => {
-  const [data, setData] = useState<any>(null);
-
-  useEffect(() => {
-    // 加载数据
-  }, [symbol]);
-
-  return <div>{/* JSX */}</div>;
-};
-
-export default Component;
-```
-
 ---
 
-### 构建命令
+## 构建命令
 
 ```bash
 # 安装依赖
@@ -301,7 +384,7 @@ npm run lint
 
 ---
 
-### 部署流程
+## 部署流程
 
 1. `npm run build` 生成 `dist/` 目录
 2. 将 `dist/` 部署到静态文件服务器
@@ -310,17 +393,18 @@ npm run lint
 
 ---
 
-### 性能优化
+## 性能优化
 
-1. **代码分割**: Vite manualChunks将Vue/React/Chart库分开打包
+1. **代码分割**: Vite manualChunks将Vue/ECharts/Chart库分开打包
 2. **懒加载**: 页面组件按需加载
-3. **图表优化**: Plotly.js按需加载图表类型
+3. **图表优化**: ECharts `large` 模式 + `sampling: 'lttb'` 大数据优化
 4. **缓存策略**: SharedStore使用localStorage缓存
 5. **响应式图片**: 根据设备像素比加载合适分辨率
+6. **Bundle API**: 单次请求获取所有图表数据，减少80%请求数
 
 ---
 
-### 兼容性说明
+## 兼容性说明
 
 - 浏览器支持: Chrome 90+, Firefox 88+, Safari 14+, Edge 90+
 - Node.js版本: 18+
@@ -329,4 +413,32 @@ npm run lint
 
 ---
 
-*最后更新: 2026-05-12*
+## 迁移说明
+
+### 从 PlotlyChart 迁移到 QuantChart
+
+```vue
+<!-- 旧代码 -->
+<PlotlyChart :chart="data.equity_chart" title="权益曲线" />
+
+<!-- 新代码 -->
+<QuantChart :chartData="data.equity_curve" title="权益曲线" />
+```
+
+### API 迁移
+
+```typescript
+// 旧代码 (Plotly格式)
+import { api } from '@shared/api'
+const data = await api.getOverview()
+// data.equity_chart = { data: [...], layout: {...} }
+
+// 新代码 (标准化JSON)
+import { chartApi } from '@shared/chartApi'
+const data = await chartApi.getEquityCurve()
+// data = { code: 0, data: { chart_type, x_axis, series, annotations } }
+```
+
+---
+
+*最后更新: 2026-05-16*

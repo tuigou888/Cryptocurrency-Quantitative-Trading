@@ -1,0 +1,9 @@
+{
+  "id": "T-6943994d-0bd9-4892-96be-162e805d4f96",
+  "subject": "Update chartApi.ts to accept AbortSignal",
+  "description": "Add optional signal parameter to all chartApi methods",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab600ceffeubgneO7sMadlCm"
+}

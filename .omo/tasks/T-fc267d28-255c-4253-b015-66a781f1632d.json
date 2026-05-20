@@ -1,0 +1,9 @@
+{
+  "id": "T-fc267d28-255c-4253-b015-66a781f1632d",
+  "subject": "P2-5: Add Type Safety to Icons.vue",
+  "description": "Create IconName type listing all 28 icon names. Change name prop from string to IconName. Export IconName type.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5020472ffecjFTmOGgaWP3bS"
+}

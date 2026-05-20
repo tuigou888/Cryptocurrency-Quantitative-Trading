@@ -1,0 +1,10 @@
+{
+  "id": "T-d891fb1a-72af-4856-b76e-9745ef5ed832",
+  "subject": "P0 安全关键修复（4项）",
+  "description": "P0: API auth, key encryption, config injection, key redaction",
+  "status": "pending",
+  "activeForm": "Implementing P0 security fixes",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

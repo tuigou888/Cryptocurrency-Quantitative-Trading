@@ -1,0 +1,10 @@
+{
+  "id": "T-dfff96f7-292a-456e-9c7b-7ed81d5b43c7",
+  "subject": "完成剩余 8 项 P2/P3 优化",
+  "description": "P2: indicators incremental, async markers, chart_service split, QuantChart split, composables, WebSocket | P3: API key encryption, alert/confirm replacement, tsconfig strict",
+  "status": "pending",
+  "activeForm": "Completing remaining 8 optimization items across backend and frontend",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

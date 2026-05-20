@@ -1,0 +1,10 @@
+{
+  "id": "T-a306fb2c-bbc6-4aa0-9b89-59b4ffb89d84",
+  "subject": "P1-3: Fix OrderManager execute_signal() Returning None",
+  "description": "Create OrderResult dataclass, change execute_signal() return type, update engine.py to handle OrderResult.",
+  "status": "completed",
+  "activeForm": "Fixing OrderManager execute_signal() return type",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503569affeigNFjtOphh8yMJ"
+}

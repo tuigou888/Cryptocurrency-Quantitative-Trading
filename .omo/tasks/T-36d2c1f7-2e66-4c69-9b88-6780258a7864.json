@@ -1,0 +1,12 @@
+{
+  "id": "T-36d2c1f7-2e66-4c69-9b88-6780258a7864",
+  "subject": "Update dashboard/chart_service.py to use StrategyRegistry",
+  "description": "Remove STRATEGY_MAP, use StrategyRegistry methods",
+  "status": "completed",
+  "activeForm": "Updating chart_service.py",
+  "blocks": [],
+  "blockedBy": [
+    "T-4f66b0aa-4695-40b8-b49a-18d1f78302fa"
+  ],
+  "threadID": "ses_1cac2dc76ffe5I2EJBcTu7VlOy"
+}

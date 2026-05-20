@@ -1,38 +1,37 @@
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import logging
+from typing import Tuple
 import numpy as np
 import pandas as pd
-import ccxt
 
 logger = logging.getLogger(__name__)
 
-from strategy.ma_cross import MACrossStrategy
-from strategy.rsi import RSIStrategy
-from strategy.grid import GridStrategy
-from backtest.engine import BacktestEngine
+from strategy.registry import StrategyRegistry
+from strategy.ma_cross import MACrossStrategy  # noqa: F401 - triggers auto-registration
+from strategy.rsi import RSIStrategy  # noqa: F401
+from strategy.grid import GridStrategy  # noqa: F401
+from strategy.macd import MACDStrategy  # noqa: F401
+from backtest.engine import BacktestEngine, BacktestResult
+from config.constants import TradingConstants
+from exchange.ccxt_connector import ExchangeFactory
+from exchange.base import MarketType
 
-STRATEGY_MAP = {
-    "ma_cross": {"name": "MA均线交叉", "cls": MACrossStrategy},
-    "rsi": {"name": "RSI超买超卖", "cls": RSIStrategy},
-    "grid": {"name": "网格交易", "cls": GridStrategy},
-}
 
-
-def fetch_real_market_data(days=60, symbol="BTC/USDT", timeframe="1h"):
+def fetch_real_market_data(days=60, symbol=TradingConstants.DEFAULT_SYMBOL, timeframe="1h"):
     try:
-        exchange = ccxt.binance({
-            "enableRateLimit": False,
-            "timeout": 2000,
-            "options": {"defaultType": "spot"},
-        })
+        connector = ExchangeFactory.create("binance", MarketType.SPOT)
         limit = min(days * 24, 1000)
-        ohlcv = exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
-        df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
-        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
+        candles = connector.get_ohlcv(symbol, timeframe, limit=limit)
+        df = pd.DataFrame([
+            {
+                "timestamp": c.timestamp,
+                "open": c.open,
+                "high": c.high,
+                "low": c.low,
+                "close": c.close,
+                "volume": c.volume,
+            }
+            for c in candles
+        ])
         df.set_index("timestamp", inplace=True)
         logger.info(f"Fetched {len(df)} real bars from Binance for {symbol}")
         return df
@@ -41,7 +40,7 @@ def fetch_real_market_data(days=60, symbol="BTC/USDT", timeframe="1h"):
         return generate_sample_data(days)
 
 
-def generate_sample_data(days=60):
+def generate_sample_data(days: int = 60) -> pd.DataFrame:
     np.random.seed(42)
     periods = days * 24
     dates = pd.date_range(end=pd.Timestamp.now(), periods=periods, freq="1h")
@@ -59,10 +58,12 @@ def generate_sample_data(days=60):
     }, index=dates)
 
 
-def run_backtest(strategy_id, days=60, capital=10000, **kwargs):
+def run_backtest(strategy_id: str, days: int = 60, capital: float = 10000, **kwargs) -> Tuple[BacktestResult, pd.DataFrame]:
     df = fetch_real_market_data(days)
-    info = STRATEGY_MAP[strategy_id]
+    info = StrategyRegistry.get_info(strategy_id)
+    if not info:
+        raise ValueError(f"Strategy '{strategy_id}' not found")
     strat = info["cls"](**kwargs)
-    strat.set_param("symbol", "BTC/USDT")
+    strat.set_param("symbol", TradingConstants.DEFAULT_SYMBOL)
     engine = BacktestEngine(strat, df, initial_capital=capital)
     return engine.run(), df

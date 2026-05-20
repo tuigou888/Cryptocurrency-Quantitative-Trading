@@ -1,0 +1,9 @@
+{
+  "id": "T-3f089eb2-806a-4607-881e-b4739b010fae",
+  "subject": "P2-8: Remove sys.path.insert and add pyproject.toml",
+  "description": "Create pyproject.toml, remove sys.path.insert from 4 dashboard files, update README",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50181fcffef34U75PsLwrE8g"
+}

@@ -10,6 +10,7 @@ from risk.enhanced_manager import EnhancedRiskManager
 from data.processor import VectorizedDataProcessor
 from strategy.base import Signal, SignalType
 from exchange.base import OrderType, OrderSide
+from config.constants import TradingConstants
 
 
 def benchmark_data_processor(n_bars: int = 1000) -> dict:
@@ -83,7 +84,7 @@ def benchmark_risk_manager(n_checks: int = 10000) -> dict:
     signals = [
         Signal(
             signal_type=SignalType.BUY if i % 2 == 0 else SignalType.SELL,
-            symbol="BTC/USDT",
+            symbol=TradingConstants.DEFAULT_SYMBOL,
             price=50000 + np.random.randn() * 100,
             amount=0.1 + np.random.rand() * 0.5
         )

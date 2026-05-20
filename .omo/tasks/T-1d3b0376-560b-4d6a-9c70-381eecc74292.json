@@ -1,0 +1,9 @@
+{
+  "id": "T-1d3b0376-560b-4d6a-9c70-381eecc74292",
+  "subject": "Split dashboard/app.py into routes/ package",
+  "description": "Create routes/ package with 8 route files, move all route handlers, reduce app.py to ~20 lines",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1cab7405fffeYyezZ0Lv48rOKC"
+}

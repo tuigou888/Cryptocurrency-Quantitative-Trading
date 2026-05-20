@@ -1,0 +1,10 @@
+{
+  "id": "T-5489ea2c-04df-4950-8617-765fd8190493",
+  "subject": "P1-2: Fix PortfolioTracker Zero-Equity Return on Error",
+  "description": "Add _last_known_equity field, update on successful get_snapshot, return stale data on error with is_stale flag on PortfolioSnapshot.",
+  "status": "completed",
+  "activeForm": "Fixing PortfolioTracker zero-equity return",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503569affeigNFjtOphh8yMJ"
+}

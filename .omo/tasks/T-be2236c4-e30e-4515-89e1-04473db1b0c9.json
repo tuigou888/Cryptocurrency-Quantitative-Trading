@@ -1,0 +1,10 @@
+{
+  "id": "T-be2236c4-e30e-4515-89e1-04473db1b0c9",
+  "subject": "P1-9: Create validators.py and apply to all API endpoints",
+  "description": "Create dashboard/validators.py with ValidationError, validate_int_param, validate_float_param, validate_string_param. Apply to chart_api.py, sandbox.py, backtest.py, config.py",
+  "status": "completed",
+  "activeForm": "Creating input validation for API endpoints",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5028581ffe4nOShWJFLoHrK7"
+}

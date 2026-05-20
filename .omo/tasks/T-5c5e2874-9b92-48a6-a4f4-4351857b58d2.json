@@ -1,0 +1,9 @@
+{
+  "id": "T-5c5e2874-9b92-48a6-a4f4-4351857b58d2",
+  "subject": "P0-1: API Authentication Middleware (JWT)",
+  "description": "Create auth.py with JWT auth, @require_auth decorator, /api/auth/login endpoint. Apply to POST and sensitive GET endpoints.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c503cb43ffetJIPpjHhRtkY5o"
+}

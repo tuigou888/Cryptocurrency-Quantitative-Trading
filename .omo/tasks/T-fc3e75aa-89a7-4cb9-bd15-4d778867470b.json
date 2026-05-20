@@ -1,0 +1,10 @@
+{
+  "id": "T-fc3e75aa-89a7-4cb9-bd15-4d778867470b",
+  "subject": "P1-A: CircuitBreaker deduplication",
+  "description": "P1-10: Duplicate CircuitBreaker in api_client.py and enhanced_manager.py. Extract single CircuitBreaker to utils/circuit_breaker.py. Import from both places. QA: pytest -k circuit passes.",
+  "status": "completed",
+  "activeForm": "Deduplicating CircuitBreaker implementations",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

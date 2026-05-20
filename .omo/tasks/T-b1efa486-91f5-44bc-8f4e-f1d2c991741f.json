@@ -1,0 +1,10 @@
+{
+  "id": "T-b1efa486-91f5-44bc-8f4e-f1d2c991741f",
+  "subject": "P1-C: TradingEngine graceful shutdown",
+  "description": "P1-14: TradingEngine missing graceful shutdown. Add shutdown() method: (1) cancel open orders, (2) save portfolio state to data/engine_state.json, (3) publish STRATEGY_STOP event, (4) close scheduler, (5) flush pending storage. Call from stop(). Make stop() idempotent. QA: engine.shutdown() works, state file created.",
+  "status": "completed",
+  "activeForm": "Adding graceful shutdown to TradingEngine",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

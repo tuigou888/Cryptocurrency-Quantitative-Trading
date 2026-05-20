@@ -1,8 +1,3 @@
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import logging
 from typing import Optional
 import numpy as np
@@ -10,17 +5,14 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-from strategy.ma_cross import MACrossStrategy
-from strategy.rsi import RSIStrategy
-from strategy.grid import GridStrategy
+from strategy.registry import StrategyRegistry
+from strategy.ma_cross import MACrossStrategy  # noqa: F401 - triggers auto-registration
+from strategy.rsi import RSIStrategy  # noqa: F401
+from strategy.grid import GridStrategy  # noqa: F401
+from strategy.macd import MACDStrategy  # noqa: F401
 from backtest.engine import BacktestEngine, BacktestResult
 from config.settings import settings
-
-STRATEGY_MAP = {
-    "ma_cross": {"name": "MA均线交叉", "cls": MACrossStrategy},
-    "rsi": {"name": "RSI超买超卖", "cls": RSIStrategy},
-    "grid": {"name": "网格交易", "cls": GridStrategy},
-}
+from config.constants import TradingConstants
 
 
 def _make_response(chart_type: str, title: str, x_axis: dict, series: list,
@@ -53,6 +45,8 @@ def build_equity_curve(result: BacktestResult, benchmark_result: Optional[Backte
 
     timestamps = eq_df["timestamp"].apply(_fmt_ts).tolist()
     equities = [round(e, 4) for e in eq_df["equity"].tolist()]
+    if len(equities) > 5000:
+        timestamps, equities = _lttb_downsample(timestamps, equities, 5000)
 
     series = [{
         "name": "策略净值",
@@ -110,6 +104,8 @@ def build_drawdown(result: BacktestResult) -> dict:
 
     timestamps = eq_df["timestamp"].apply(_fmt_ts).tolist()
     dd_values = [round(d, 2) for d in eq_df["drawdown_pct"].tolist()]
+    if len(dd_values) > 5000:
+        timestamps, dd_values = _lttb_downsample(timestamps, dd_values, 5000)
 
     max_dd_val = abs(min(dd_values))
     max_idx = eq_df["drawdown_pct"].idxmin()
@@ -204,6 +200,9 @@ def build_pnl_distribution(result: BacktestResult) -> dict:
 
     cum_pnl = np.cumsum(trade_pnls)
     cum_x = list(range(1, len(cum_pnl) + 1))
+    cum_pnl_list = cum_pnl.tolist()
+    if len(cum_pnl_list) > 5000:
+        cum_x, cum_pnl_list = _lttb_downsample(cum_x, cum_pnl_list, 5000)
 
     series = [{
         "name": "盈亏分布",
@@ -218,7 +217,7 @@ def build_pnl_distribution(result: BacktestResult) -> dict:
     }, {
         "name": "累计盈亏",
         "type": "line",
-        "data": [round(c, 2) for c in cum_pnl.tolist()],
+        "data": [round(c, 2) for c in cum_pnl_list],
         "xAxisData": [str(i) for i in cum_x],
         "smooth": False,
         "symbol": "none",
@@ -257,6 +256,8 @@ def build_returns_bar(result: BacktestResult, freq: str = "daily") -> dict:
               r.strftime("%Y-W%W") if freq == "weekly" else
               r.strftime("%Y-%m") for r in resampled.index]
     values = [(v * 100).round(4) for v in resampled.values]
+    if len(values) > 5000:
+        labels, values = _lttb_downsample(labels, values, 5000)
 
     colors = ["#00d4aa" if v >= 0 else "#ff4757" for v in values]
 
@@ -276,7 +277,7 @@ def build_returns_bar(result: BacktestResult, freq: str = "daily") -> dict:
     )
 
 
-def build_kline_chart(ohlcv_df: pd.DataFrame, symbol: str = "BTC/USDT") -> dict:
+def build_kline_chart(ohlcv_df: pd.DataFrame, symbol: str = TradingConstants.DEFAULT_SYMBOL) -> dict:
     if ohlcv_df.empty:
         return _make_response("kline", "K线走势", {"type": "datetime", "data": []}, [])
 
@@ -327,10 +328,10 @@ def build_kline_chart(ohlcv_df: pd.DataFrame, symbol: str = "BTC/USDT") -> dict:
 
 def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
     results = {}
-    for sid, info in STRATEGY_MAP.items():
+    for sid, info in StrategyRegistry.list_all().items():
         from dashboard.common import generate_sample_data
         strat = info["cls"]()
-        strat.set_param("symbol", "BTC/USDT")
+        strat.set_param("symbol", TradingConstants.DEFAULT_SYMBOL)
         df = generate_sample_data(days)
         engine = BacktestEngine(strat, df, initial_capital=capital)
         results[sid] = engine.run()
@@ -339,7 +340,7 @@ def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
     for sid, r in results.items():
         compare_list.append({
             "id": sid,
-            "name": STRATEGY_MAP[sid]["name"],
+            "name": StrategyRegistry.get_info(sid)["name"],
             "total_return_pct": round(r.total_return_pct, 2),
             "sharpe_ratio": round(r.sharpe_ratio, 2),
             "max_drawdown_pct": round(r.max_drawdown_pct, 2),
@@ -388,7 +389,7 @@ def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
         eq_df = pd.DataFrame(r.equity_curve)
         if not eq_df.empty:
             eq_series.append({
-                "name": STRATEGY_MAP[sid]["name"],
+                "name": StrategyRegistry.get_info(sid)["name"],
                 "type": "line",
                 "data": [round(e, 4) for e in eq_df["equity"].tolist()],
                 "smooth": True,

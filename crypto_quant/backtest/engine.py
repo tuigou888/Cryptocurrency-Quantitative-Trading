@@ -1,13 +1,18 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 
 import pandas as pd
 import numpy as np
 
 from strategy.base import BaseStrategy, Signal, SignalType
 from config.settings import settings
+from config.constants import BacktestConstants
 from utils.logger import logger
+from core.utils import BoundedList
+
+# Maximum number of equity curve points to retain in memory
+MAX_EQUITY_POINTS = 10000
 
 
 @dataclass
@@ -45,34 +50,35 @@ class BacktestResult:
     avg_profit: float
     avg_loss: float
     profit_factor: float
-    trades: list = field(default_factory=list)
-    equity_curve: list = field(default_factory=list)
+    trades: list[BacktestTrade] = field(default_factory=list)
+    equity_curve: list[dict[str, Any]] = field(default_factory=list)
 
 
 class BacktestEngine:
     def __init__(self, strategy: BaseStrategy, data: pd.DataFrame,
-                 initial_capital: float = None, commission: float = None,
-                 slippage: float = None, position_size_pct: float = 0.95):
+                 initial_capital: Optional[float] = None, commission: Optional[float] = None,
+                 slippage: Optional[float] = None, position_size_pct: Optional[float] = None) -> None:
         self.strategy = strategy
         self.data = data.copy()
         bt_config = settings.backtest
         self.initial_capital = initial_capital or bt_config.get("initial_capital", 10000)
         self.commission = commission if commission is not None else bt_config.get("commission", 0.001)
         self.slippage = slippage if slippage is not None else bt_config.get("slippage", 0.0005)
-        self.position_size_pct = position_size_pct
+        self.position_size_pct = position_size_pct if position_size_pct is not None else BacktestConstants.DEFAULT_POSITION_SIZE_PCT
 
         self.capital = self.initial_capital
         self.position = 0.0
         self.entry_price = 0.0
         self.entry_time = None
         self.trades = []
-        self.equity_curve = []
+        self.equity_curve: BoundedList[dict] = BoundedList(maxlen=MAX_EQUITY_POINTS)
         self.peak_equity = self.initial_capital
         self.max_drawdown = 0.0
 
     def run(self) -> BacktestResult:
         logger.info(f"Starting backtest: {self.strategy.name} | {len(self.data)} bars")
         self.strategy.reset()
+        self.strategy.on_start()
 
         self.strategy.indicators = self.strategy.calculate_indicators(self.data.copy())
 
@@ -106,9 +112,11 @@ class BacktestEngine:
             last_time = self.data.index[-1]
             self._close_position(last_price, last_time)
 
+        self.strategy.on_stop()
+
         return self._generate_result()
 
-    def _process_signal(self, signal: Signal, price: float, timestamp: datetime):
+    def _process_signal(self, signal: Signal, price: float, timestamp: datetime) -> None:
         if signal.signal_type == SignalType.BUY and self.position == 0:
             buy_price = price * (1 + self.slippage)
             amount = (self.capital * self.position_size_pct) / buy_price
@@ -123,7 +131,7 @@ class BacktestEngine:
             sell_price = price * (1 - self.slippage)
             self._close_position(sell_price, timestamp)
 
-    def _close_position(self, price: float, timestamp: datetime):
+    def _close_position(self, price: float, timestamp: datetime) -> None:
         if self.position <= 0:
             return
 

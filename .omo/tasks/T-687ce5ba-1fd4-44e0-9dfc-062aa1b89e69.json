@@ -1,0 +1,10 @@
+{
+  "id": "T-687ce5ba-1fd4-44e0-9dfc-062aa1b89e69",
+  "subject": "P1-A: RiskManager Signal mutation fix",
+  "description": "P1-8: RiskManager mutates Signal objects. Stop mutating Signal in-place. Return adjusted values in RiskCheckResult. Update engine.py caller. QA: pytest -k risk passes, backtest runs correctly.",
+  "status": "completed",
+  "activeForm": "Fixing P1-8 RiskManager Signal mutation",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

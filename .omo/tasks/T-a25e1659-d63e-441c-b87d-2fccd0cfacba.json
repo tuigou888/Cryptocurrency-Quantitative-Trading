@@ -1,0 +1,9 @@
+{
+  "id": "T-a25e1659-d63e-441c-b87d-2fccd0cfacba",
+  "subject": "P2-2: ECharts Tree-Shaking",
+  "description": "Replace full echarts import with tree-shaken imports in QuantChart.vue. Import only needed chart types, components, and renderer.",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c5020472ffecjFTmOGgaWP3bS"
+}

@@ -1,4 +1,5 @@
 import requests
+from typing import Optional
 from config.settings import settings
 from utils.logger import logger
 
@@ -9,7 +10,7 @@ class Notifier:
         self.enabled = notif_config.get("enabled", False)
         self._telegram_config = notif_config.get("telegram", {})
 
-    def send(self, message: str, level: str = "info"):
+    def send(self, message: str, level: str = "info") -> None:
         logger.log(
             {"info": 20, "warning": 30, "error": 40, "critical": 50}.get(level, 20),
             f"[NOTIFY] {message}",
@@ -20,7 +21,7 @@ class Notifier:
 
         self._send_telegram(message)
 
-    def _send_telegram(self, message: str):
+    def _send_telegram(self, message: str) -> None:
         token = self._telegram_config.get("bot_token", "")
         chat_id = self._telegram_config.get("chat_id", "")
 
@@ -43,7 +44,7 @@ class Notifier:
         except Exception as e:
             logger.error(f"Telegram notification error: {e}")
 
-    def notify_trade(self, side: str, symbol: str, amount: float, price: float, pnl: float = None):
+    def notify_trade(self, side: str, symbol: str, amount: float, price: float, pnl: Optional[float] = None) -> None:
         emoji = "🟢" if side == "buy" else "🔴"
         msg = f"{emoji} <b>Trade Executed</b>\n"
         msg += f"Side: {side.upper()}\n"
@@ -54,12 +55,12 @@ class Notifier:
             msg += f"PnL: {pnl:.2f}\n"
         self.send(msg)
 
-    def notify_risk_alert(self, reason: str, level: str = "warning"):
+    def notify_risk_alert(self, reason: str, level: str = "warning") -> None:
         emoji = "⚠️" if level == "warning" else "🚨"
         msg = f"{emoji} <b>Risk Alert</b>\n{reason}"
         self.send(msg, level=level)
 
-    def notify_strategy_signal(self, strategy_name: str, signal_type: str, symbol: str, reason: str):
+    def notify_strategy_signal(self, strategy_name: str, signal_type: str, symbol: str, reason: str) -> None:
         emoji = "📊"
         msg = f"{emoji} <b>Strategy Signal</b>\n"
         msg += f"Strategy: {strategy_name}\n"

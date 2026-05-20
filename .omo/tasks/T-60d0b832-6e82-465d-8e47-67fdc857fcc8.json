@@ -1,0 +1,10 @@
+{
+  "id": "T-60d0b832-6e82-465d-8e47-67fdc857fcc8",
+  "subject": "P3-5: Remove Dead Code (sharedStore and eventBus)",
+  "description": "Remove unused sharedStore.ts and eventBus.ts files since they have zero imports anywhere in the codebase",
+  "status": "completed",
+  "activeForm": "Removing dead code sharedStore.ts and eventBus.ts",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c4ffffc0ffejOwCI0sempbEPR"
+}

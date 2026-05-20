@@ -1,0 +1,10 @@
+{
+  "id": "T-81bbda67-4d5f-4016-98ea-74bbd46ecf82",
+  "subject": "P1-C: ExchangeFactory TTL + health check",
+  "description": "P1-12: ExchangeFactory no health check / TTL. Add _created_at timestamp to factory entries. Add health_check() method on CcxtConnector (ping exchange). Add get_or_create() with TTL expiry (default 30 min). Auto-rebuild stale connections. QA: python -c \"from exchange.ccxt_connector import ExchangeFactory; ...\" works.",
+  "status": "completed",
+  "activeForm": "Adding ExchangeFactory TTL and health check",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1caf30c30ffeq3vx0A3C4Sna2w"
+}

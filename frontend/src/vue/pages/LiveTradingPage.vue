@@ -57,7 +57,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(t, i) in data.trades" :key="i">
+              <tr v-for="t in data.trades" :key="t.id">
                 <td class="font-mono">{{ t.id }}</td>
                 <td>
                   <span class="direction-badge" :class="t.side">
@@ -91,14 +91,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
+import type { BundleResponse } from '@shared/types';
 
 const loading = ref(false);
-const data = ref<any>(null);
+const data = ref<BundleResponse | null>(null);
+const abortController = new AbortController();
+
+onUnmounted(() => {
+  abortController.abort();
+});
 
 function formatNumber(num: number): string {
   return num?.toLocaleString() ?? '-';
@@ -107,8 +113,8 @@ function formatNumber(num: number): string {
 async function loadData() {
   loading.value = true;
   try {
-    const res = await chartApi.getBundle({ strategy_id: 'ma_cross', days: 7 }) as any;
-    data.value = res.data;
+    const res = await chartApi.getBundle({ strategy_id: 'ma_cross', days: 7 }, abortController.signal);
+    data.value = res.data as BundleResponse;
   } catch (e) {
     console.error('加载实时数据失败:', e);
     data.value = null;

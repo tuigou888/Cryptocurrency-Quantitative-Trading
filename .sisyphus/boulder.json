@@ -1,0 +1,35 @@
+{
+  "schema_version": 2,
+  "active_work_id": "optimization-master-3505e785",
+  "works": {
+    "optimization-master-3505e785": {
+      "work_id": "optimization-master-3505e785",
+      "active_plan": "K:\\Code\\量化研究\\虚拟货币交易\\Cryptocurrency-Quantitative-Trading\\.sisyphus\\plans\\optimization-master.md",
+      "plan_name": "optimization-master",
+      "status": "active",
+      "started_at": "2026-05-17T05:30:09.266Z",
+      "updated_at": "2026-05-17T05:30:09.266Z",
+      "session_ids": [
+        "ses_1cc117522ffeHDQ0s17f2LODUQ"
+      ],
+      "session_origins": {
+        "ses_1cc117522ffeHDQ0s17f2LODUQ": "direct"
+      },
+      "agent": "atlas",
+      "task_sessions": {}
+    }
+  },
+  "active_plan": "K:\\Code\\量化研究\\虚拟货币交易\\Cryptocurrency-Quantitative-Trading\\.sisyphus\\plans\\optimization-master.md",
+  "started_at": "2026-05-17T05:30:09.266Z",
+  "status": "active",
+  "updated_at": "2026-05-17T05:30:09.266Z",
+  "session_ids": [
+    "ses_1cc117522ffeHDQ0s17f2LODUQ"
+  ],
+  "session_origins": {
+    "ses_1cc117522ffeHDQ0s17f2LODUQ": "direct"
+  },
+  "plan_name": "optimization-master",
+  "task_sessions": {},
+  "agent": "atlas"
+}

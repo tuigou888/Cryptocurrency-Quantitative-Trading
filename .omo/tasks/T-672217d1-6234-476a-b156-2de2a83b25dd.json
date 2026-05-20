@@ -1,0 +1,10 @@
+{
+  "id": "T-672217d1-6234-476a-b156-2de2a83b25dd",
+  "subject": "P3-1: Add Return Type Annotations to ~50 Functions",
+  "description": "Add return type annotations to ~50 functions across cache.py, common.py, exchange/base.py, risk/manager.py, risk/enhanced_manager.py, execution/order_manager.py, portfolio/tracker.py, notification/notifier.py",
+  "status": "completed",
+  "activeForm": "Fixing P3-1: Adding return type annotations",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c500960affeMWy7Qj7QEnWh6N"
+}

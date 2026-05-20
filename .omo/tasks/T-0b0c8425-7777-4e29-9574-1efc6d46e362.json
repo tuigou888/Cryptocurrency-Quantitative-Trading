@@ -1,0 +1,9 @@
+{
+  "id": "T-0b0c8425-7777-4e29-9574-1efc6d46e362",
+  "subject": "P1-5: Consolidate RiskManager and EnhancedRiskManager",
+  "description": "Make EnhancedRiskManager inherit from RiskManager, remove duplicated code, keep only enhanced-specific methods",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c502e9a6ffew4sC4kx8B4l7pb"
+}

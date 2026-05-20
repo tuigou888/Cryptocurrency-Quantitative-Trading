@@ -6,7 +6,9 @@ from typing import Optional
 import ccxt
 
 from exchange.base import OrderSide, OrderType, MarketType
+from exchange.factory import create_exchange_instance
 from utils.logger import logger
+from config.constants import TradingConstants
 
 CONFIG_FILE = Path(__file__).resolve().parent.parent / "data" / "exchange_configs.json"
 
@@ -28,14 +30,16 @@ def list_exchange_configs() -> list:
     configs = _load_configs()
     result = []
     for eid, cfg in configs.items():
+        api_key = cfg.get("api_key", "")
+        secret = cfg.get("secret", "")
         result.append({
             "id": eid,
             "name": cfg.get("name", eid),
             "exchange_id": cfg.get("exchange_id", eid),
             "sandbox": cfg.get("sandbox", False),
             "market_type": cfg.get("market_type", "spot"),
-            "has_api_key": bool(cfg.get("api_key", "")),
-            "has_secret": bool(cfg.get("secret", "")),
+            "api_key": mask_value(api_key) if api_key else "",
+            "secret": mask_value(secret) if secret else "",
             "created_at": cfg.get("created_at", ""),
             "updated_at": cfg.get("updated_at", ""),
         })
@@ -44,7 +48,15 @@ def list_exchange_configs() -> list:
 
 def get_exchange_config(config_id: str) -> Optional[dict]:
     configs = _load_configs()
-    return configs.get(config_id)
+    cfg = configs.get(config_id)
+    if not cfg:
+        return None
+    # Decrypt sensitive fields
+    result = dict(cfg)
+    for field in ("api_key", "secret", "password"):
+        if field in result and result[field]:
+            result[field] = decrypt_value(result[field])
+    return result
 
 
 def save_exchange_config(config_id: str, data: dict) -> dict:
@@ -56,6 +68,10 @@ def save_exchange_config(config_id: str, data: dict) -> dict:
     else:
         data["created_at"] = now
         data["updated_at"] = now
+    # Encrypt sensitive fields before saving
+    for field in ("api_key", "secret", "password"):
+        if field in data and data[field]:
+            data[field] = encrypt_value(data[field])
     configs[config_id] = data
     _save_configs(configs)
     return data
@@ -78,7 +94,7 @@ def test_exchange_connection(config_id: str) -> dict:
     try:
         exchange = _create_exchange_from_config(cfg)
         exchange.fetch_markets()
-        ticker = exchange.fetch_ticker("BTC/USDT")
+        ticker = exchange.fetch_ticker(TradingConstants.DEFAULT_SYMBOL)
         balance = exchange.fetch_balance()
         usdt_free = balance.get("free", {}).get("USDT", 0) or 0
         exchange.close()
@@ -93,35 +109,19 @@ def test_exchange_connection(config_id: str) -> dict:
         return {"success": False, "error": str(e)}
 
 
-def _create_exchange_from_config(cfg: dict) -> ccxt.Exchange:
-    exchange_id = cfg.get("exchange_id", "binance")
-    exchange_class = getattr(ccxt, exchange_id, None)
-    if not exchange_class:
-        raise ValueError(f"ccxt 不支持交易所 '{exchange_id}'")
-
-    config = {
-        "apiKey": cfg.get("api_key", ""),
-        "secret": cfg.get("secret", ""),
-        "enableRateLimit": True,
-        "rateLimit": cfg.get("rate_limit", 1000),
-        "options": cfg.get("options", {}),
-    }
-
-    if exchange_id == "okx" and cfg.get("password"):
-        config["password"] = cfg["password"]
-
-    if cfg.get("sandbox", False):
-        config["options"]["sandboxMode"] = True
-
-    exchange = exchange_class(config)
-
-    market_type = cfg.get("market_type", "spot")
-    if market_type in ("swap", "future"):
-        exchange.options["defaultType"] = "swap"
-    else:
-        exchange.options["defaultType"] = "spot"
-
-    return exchange
+def _create_exchange_from_config(cfg: dict):
+    market_type_str = cfg.get("market_type", "spot")
+    market_type = MarketType.SWAP if market_type_str in ("swap", "future") else MarketType.SPOT
+    return create_exchange_instance(
+        exchange_id=cfg.get("exchange_id", "binance"),
+        api_key=cfg.get("api_key", ""),
+        secret=cfg.get("secret", ""),
+        password=cfg.get("password", ""),
+        rate_limit=cfg.get("rate_limit", 1000),
+        options=cfg.get("options", {}),
+        sandbox=cfg.get("sandbox", False),
+        market_type=market_type,
+    )
 
 
 def get_exchange_instance(config_id: str) -> Optional[ccxt.Exchange]:

@@ -3,10 +3,10 @@ import { ref, onMounted, watch, onBeforeUnmount, computed } from 'vue';
 import Icons from './Icons.vue';
 
 const props = withDefaults(defineProps<{
-  data?: any[];
-  layout?: any;
-  config?: any;
-  chart?: any;
+  data?: unknown[];
+  layout?: unknown;
+  config?: unknown;
+  chart?: { data: unknown[]; layout?: unknown };
   style?: Record<string, string>;
   title?: string;
   loading?: boolean;
@@ -22,11 +22,11 @@ const chartContainer = ref<HTMLElement | null>(null);
 const isLoaded = ref(false);
 const hasError = ref(false);
 
-let plotlyLoadPromise: Promise<any> | null = null;
+let plotlyLoadPromise: Promise<typeof window.Plotly> | null = null;
 
-function loadPlotly(): Promise<any> {
-  if ((window as any).Plotly) {
-    return Promise.resolve((window as any).Plotly);
+function loadPlotly(): Promise<typeof window.Plotly> {
+  if (window.Plotly) {
+    return Promise.resolve(window.Plotly);
   }
   if (plotlyLoadPromise) return plotlyLoadPromise;
 
@@ -34,7 +34,7 @@ function loadPlotly(): Promise<any> {
     const script = document.createElement('script');
     script.src = 'https://cdn.plot.ly/plotly-2.27.0.min.js';
     script.async = true;
-    script.onload = () => resolve((window as any).Plotly);
+    script.onload = () => resolve(window.Plotly);
     script.onerror = () => {
       hasError.value = true;
       reject(new Error('Failed to load Plotly'));
@@ -113,7 +113,7 @@ function getChartSpec() {
 let renderTimer: number | null = null;
 let lastDataHash: string | null = null;
 
-function computeDataHash(spec: any): string {
+function computeDataHash(spec: { data: unknown[]; layout: unknown }): string {
   try {
     return JSON.stringify(spec.data);
   } catch {
@@ -190,8 +190,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (renderTimer) clearTimeout(renderTimer);
   window.removeEventListener('resize', handleWindowResize);
-  if (chartContainer.value && (window as any).Plotly) {
-    (window as any).Plotly.purge(chartContainer.value);
+  if (chartContainer.value && window.Plotly) {
+    window.Plotly.purge(chartContainer.value);
   }
 });
 </script>

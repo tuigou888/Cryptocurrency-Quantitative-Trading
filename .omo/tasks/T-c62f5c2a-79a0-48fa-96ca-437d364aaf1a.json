@@ -1,0 +1,9 @@
+{
+  "id": "T-c62f5c2a-79a0-48fa-96ca-437d364aaf1a",
+  "subject": "P2-7: Cache BacktestResult Objects",
+  "description": "Add BacktestResultCache to dashboard/cache.py and apply to all chart_api.py endpoints",
+  "status": "completed",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c50181fcffef34U75PsLwrE8g"
+}

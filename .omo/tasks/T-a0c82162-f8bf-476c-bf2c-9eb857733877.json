@@ -1,0 +1,10 @@
+{
+  "id": "T-a0c82162-f8bf-476c-bf2c-9eb857733877",
+  "subject": "P3-4: Fix Type Without Generic Parameter",
+  "description": "Fix Type to Type[BaseStrategy] in registry.py, replace Dict[str,Any] with TypedDict in base.py",
+  "status": "completed",
+  "activeForm": "Fixing P3-4: Fixing Type without generic parameter",
+  "blocks": [],
+  "blockedBy": [],
+  "threadID": "ses_1c500960affeMWy7Qj7QEnWh6N"
+}
