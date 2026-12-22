@@ -116,6 +116,40 @@ npm run dev
 # App runs at http://localhost:3000
 ```
 
+### Database (MySQL by default)
+
+Storage defaults to MySQL; SQLite and CSV remain available for offline or
+throwaway environments. Configure it in `crypto_quant/.env`:
+
+```bash
+STORAGE_TYPE=mysql          # mysql | sqlite | csv
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_USER=cryptoquant
+MYSQL_PASSWORD=change-this-strong-password
+MYSQL_DATABASE=cryptoquant
+```
+
+The backend creates the database and tables on first use when the account has
+the privilege; otherwise create them yourself:
+
+```sql
+CREATE DATABASE cryptoquant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'cryptoquant'@'%' IDENTIFIED WITH mysql_native_password BY '...';
+GRANT ALL PRIVILEGES ON cryptoquant.* TO 'cryptoquant'@'%';
+```
+
+Copy existing SQLite rows (`trades`, `equity_snapshots`,
+`position_snapshots`, `ohlcv`) into MySQL:
+
+```bash
+python crypto_quant/tools/migrate_sqlite_to_mysql.py --dry-run
+python crypto_quant/tools/migrate_sqlite_to_mysql.py
+```
+
+`GET /health/ready` reports the active backend and its connectivity. Tests run
+on a temporary SQLite file and never touch the MySQL database.
+
 ### Verify API
 
 ```bash

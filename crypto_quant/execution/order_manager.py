@@ -133,6 +133,19 @@ class OrderManager:
             logger.warning(f"Failed to convert contracts to base amount for {symbol}: {e}")
             return float(order_units)
 
+    def _execution_mode(self) -> str:
+        if self.dry_run:
+            return "dry_run"
+        if self.sandbox:
+            return "sandbox"
+        return "live"
+
+    def _persisted_status(self, order: Order) -> str:
+        """Dry-run fills are immediate simulations, not exchange fills."""
+        if self.dry_run and order.status == OrderStatus.FILLED:
+            return "simulated"
+        return order.status.value
+
     def execute_signal(self, signal: Signal, equity: float,
                        risk_check: Optional[RiskCheckResult] = None) -> OrderResult:
         if signal.signal_type == SignalType.HOLD:
@@ -254,8 +267,9 @@ class OrderManager:
                     cost=cost,
                     strategy=signal.reason,
                     contracts=contracts,
-                    status=order.status.value,
+                    status=self._persisted_status(order),
                     config_id=self.config_id,
+                    mode=self._execution_mode(),
                 )
             except Exception as e:
                 # Persisting history must never break live order execution.

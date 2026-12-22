@@ -284,6 +284,7 @@
                 <th>交易对</th>
                 <th class="num">成交价</th>
                 <th class="num">数量</th>
+                <th>模式</th>
                 <th>状态</th>
                 <th>原因</th>
               </tr>
@@ -303,7 +304,12 @@
                     {{ formatNumber(t.contracts) }} 张
                   </span>
                 </td>
-                <td><span class="badge" :class="tradeStatusClass(t.status)">{{ t.status }}</span></td>
+                <td><span class="badge badge-neutral">{{ tradeRecordModeLabel(t.mode) }}</span></td>
+                <td>
+                  <span class="badge" :class="tradeStatusClass(t.status)">
+                    {{ tradeStatusLabel(t.status) }}
+                  </span>
+                </td>
                 <td>{{ t.reason || '-' }}</td>
               </tr>
             </tbody>
@@ -345,6 +351,11 @@ import type {
   TradingTrade,
 } from '@shared/types';
 import { useToast } from '@composables/useToast';
+import {
+  tradeModeLabel as tradeRecordModeLabel,
+  tradeStatusClass,
+  tradeStatusLabel,
+} from '@shared/tradeDisplay';
 
 const { success, error: showError } = useToast();
 
@@ -526,14 +537,6 @@ function formatTime(value?: string | null): string {
   if (!value) return '-';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-function tradeStatusClass(value: string): string {
-  const status = (value || '').toLowerCase();
-  if (status === 'filled' || status === 'closed') return 'badge-running';
-  if (status === 'open' || status === 'pending' || status === 'partially_filled') return 'badge-pending';
-  if (status === 'canceled' || status === 'rejected' || status === 'expired') return 'badge-stopped';
-  return 'badge-neutral';
 }
 
 function applyHistoryPage(data: TradingHistoryData | null, mode: 'reset' | 'merge' | 'append') {

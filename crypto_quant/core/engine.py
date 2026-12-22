@@ -79,7 +79,10 @@ class TradingEngine:
         self._latest_price = 0.0
         self._last_signal = "hold"
         self._last_tick_at = None
+        # Dry-run simulates from the configured capital; sandbox/live must use
+        # the real account equity as the return baseline instead of 10000.
         self._initial_equity = float(settings.backtest.get("initial_capital", 10000))
+        self._initial_equity_known = dry_run
         self._last_equity = self._initial_equity
         self._realized_pnl = 0.0
         self._last_available_balance = 0.0
@@ -290,6 +293,7 @@ class TradingEngine:
             self._position_size = float(position.size)
             self._entry_price = float(position.entry_price)
             self.risk_manager.update_equity(snapshot.total_equity)
+            self._ensure_initial_equity(snapshot.total_equity)
             self.strategy.state.position_side = self._position_side
             self.strategy.state.position_size = self._position_size
             self.strategy.state.entry_price = self._entry_price
@@ -394,6 +398,25 @@ class TradingEngine:
         self._last_equity = equity
         return equity
 
+    def _ensure_initial_equity(self, equity: float) -> None:
+        """Adopt the account baseline for sandbox/live returns once.
+
+        A backtest-style default (10000) would make a real demo account look
+        like a -50% drawdown. Prefer a previously persisted baseline, then the
+        first observed equity.
+        """
+        if self._initial_equity_known:
+            return
+        persisted = 0.0
+        try:
+            snapshots = self.storage.get_equity_snapshots(self.config_id, limit=1)
+            if snapshots:
+                persisted = float(snapshots[0].get("initial_equity") or 0)
+        except Exception as e:
+            logger.warning(f"Failed to load initial equity baseline: {e}")
+        self._initial_equity = persisted if persisted > 0 else float(equity or 0)
+        self._initial_equity_known = self._initial_equity > 0
+
     def _update_portfolio(self):
         try:
             if self.dry_run:
@@ -409,6 +432,7 @@ class TradingEngine:
             self._last_available_balance = float(snapshot.available_balance or 0)
             self._last_unrealized_pnl = float(snapshot.unrealized_pnl or 0)
             self._last_position_value = float(position_value or 0)
+            self._ensure_initial_equity(self._last_equity)
             self.storage.save_equity_snapshot(
                 self.config_id,
                 total_equity=self._last_equity,

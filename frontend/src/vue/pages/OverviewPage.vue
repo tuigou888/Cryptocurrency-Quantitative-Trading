@@ -205,6 +205,7 @@
                   <th class="num">价格</th>
                   <th class="num">数量</th>
                   <th class="num">已实现盈亏</th>
+                  <th>模式</th>
                   <th>状态</th>
                   <th>原因</th>
                 </tr>
@@ -221,7 +222,12 @@
                   <td class="font-mono num" :class="t.pnl != null ? signClass(t.pnl) : ''">
                     {{ t.pnl != null ? formatSignedMoney(t.pnl) : '--' }}
                   </td>
-                  <td><span class="badge badge-neutral">{{ t.status }}</span></td>
+                  <td><span class="badge badge-neutral">{{ tradeRecordModeLabel(t.mode) }}</span></td>
+                  <td>
+                    <span class="badge" :class="tradeStatusClass(t.status)">
+                      {{ tradeStatusLabel(t.status) }}
+                    </span>
+                  </td>
                   <td>{{ t.reason || '-' }}</td>
                 </tr>
               </tbody>
@@ -262,6 +268,11 @@ import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { dashboardApi } from '@shared/api';
+import {
+  tradeModeLabel as tradeRecordModeLabel,
+  tradeStatusClass,
+  tradeStatusLabel,
+} from '@shared/tradeDisplay';
 import type { DashboardSummary } from '@shared/types';
 
 const loading = ref(true);

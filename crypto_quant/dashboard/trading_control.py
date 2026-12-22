@@ -309,8 +309,13 @@ class TradingController:
                     else None
                 ),
                 "cost": float(trade.order.cost or 0),
-                "status": trade.order.status.value,
+                "status": (
+                    "simulated"
+                    if engine.dry_run and trade.order.status.value == "filled"
+                    else trade.order.status.value
+                ),
                 "reason": trade.signal.reason,
+                "mode": "dry_run" if engine.dry_run else ("sandbox" if getattr(engine, "sandbox", False) else "live"),
             }
             for trade in reversed(history)
         ]

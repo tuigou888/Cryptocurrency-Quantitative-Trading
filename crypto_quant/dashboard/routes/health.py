@@ -1,8 +1,6 @@
 """Health check endpoints for monitoring and orchestration."""
 
 from datetime import datetime, timezone
-from pathlib import Path
-import sqlite3
 
 from flask import Blueprint, jsonify
 
@@ -60,36 +58,20 @@ def health_ready():
             "detail": str(e),
         }
 
-    # Check database access using the configured data section.
+    # Check the configured storage backend (MySQL by default).
     try:
-        from config.settings import settings
+        from data.storage import DataStorage, StorageError
 
-        data_cfg = settings.data or {}
-        storage_type = data_cfg.get("storage_type", "sqlite")
-        if storage_type == "sqlite":
-            db_path = Path(data_cfg.get("sqlite_path", "data/trading.db"))
-            if not db_path.is_absolute():
-                db_path = Path(__file__).resolve().parent.parent.parent / db_path
-            if db_path.exists():
-                conn = sqlite3.connect(str(db_path))
-                try:
-                    conn.execute("SELECT 1").fetchone()
-                finally:
-                    conn.close()
-                checks["database"] = {
-                    "status": "ok",
-                    "detail": f"sqlite accessible: {db_path.name}",
-                }
-            else:
-                checks["database"] = {
-                    "status": "ok",
-                    "detail": "sqlite not initialized yet",
-                }
-        else:
+        storage = None
+        try:
+            storage = DataStorage()
+            ok = storage.is_healthy()
             checks["database"] = {
-                "status": "ok",
-                "detail": f"storage type: {storage_type}",
+                "status": "ok" if ok else "error",
+                "detail": storage.describe() if ok else "storage health check failed",
             }
+        except StorageError as e:
+            checks["database"] = {"status": "error", "detail": str(e)}
     except Exception as e:
         checks["database"] = {
             "status": "error",

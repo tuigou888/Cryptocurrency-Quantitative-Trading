@@ -252,6 +252,8 @@ export interface TradingTrade {
   status: string
   reason: string
   config_id?: string | null
+  /** Execution mode: dry_run (local simulation), sandbox or live. */
+  mode?: string | null
   /** Realized PnL attached to a closing trade row, when available. */
   pnl?: number | null
   pnl_pct?: number | null

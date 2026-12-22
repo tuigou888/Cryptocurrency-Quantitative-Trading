@@ -342,6 +342,114 @@ class TestTradeStorage:
         assert second["trades"][0]["reason"] == "Golden cross"
         assert second["trades"][0]["config_id"] == "demo"
 
+    def test_dry_run_trade_is_marked_simulated_in_storage(self, tmp_path):
+        from data.storage import DataStorage
+        from exchange.base import Order, OrderSide, OrderStatus, OrderType
+        from execution.order_manager import ExecutedTrade
+        from risk.manager import RiskCheckResult
+        from strategy.base import Signal, SignalType
+
+        storage = DataStorage(
+            storage_type="sqlite",
+            sqlite_path=str(tmp_path / "dry.db"),
+            csv_path=str(tmp_path / "csv"),
+        )
+        manager = OrderManager(
+            exchange_id="binance", risk_manager=RiskManager(), storage=storage,
+            dry_run=True, config_id="demo",
+        )
+        signal = Signal(
+            signal_type=SignalType.SELL, symbol="BTC/USDT", price=90.0, amount=0.02,
+            reason="Stop loss triggered",
+        )
+        order = Order(
+            id="DRY_1", symbol="BTC/USDT", side=OrderSide.SELL,
+            order_type=OrderType.MARKET, price=90.0, amount=0.02,
+            status=OrderStatus.FILLED, filled=0.02, cost=1.8,
+        )
+        manager._trade_history.append(ExecutedTrade(
+            order=order, signal=signal,
+            risk_check=RiskCheckResult(approved=True), base_amount=0.02,
+        ))
+        # Persist via the same path execute_signal uses.
+        manager.storage.save_trade(
+            exchange="binance", symbol="BTC/USDT", order_id=order.id,
+            side=order.side.value, price=order.price, amount=0.02, cost=1.8,
+            strategy=signal.reason, contracts=None,
+            status=manager._persisted_status(order),
+            config_id=manager.config_id, mode=manager._execution_mode(),
+        )
+
+        history = manager.storage.get_trade_history(limit=10)["trades"]
+        assert history[0]["status"] == "simulated"
+        assert history[0]["mode"] == "dry_run"
+
+        sandbox_manager = OrderManager(
+            exchange_id="okx", risk_manager=RiskManager(), storage=storage,
+            dry_run=False, config_id="demo", sandbox=True,
+        )
+        assert sandbox_manager._execution_mode() == "sandbox"
+        assert sandbox_manager._persisted_status(order) == "filled"
+
+    def test_legacy_dry_orders_are_migrated_to_simulated(self, tmp_path):
+        import sqlite3
+        from data.storage import DataStorage
+
+        db_path = tmp_path / "legacy.db"
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute("""
+                CREATE TABLE trades (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, exchange TEXT NOT NULL,
+                    symbol TEXT NOT NULL, order_id TEXT, side TEXT, price REAL,
+                    amount REAL, cost REAL, timestamp TEXT, strategy TEXT
+                )
+            """)
+            conn.execute(
+                "INSERT INTO trades (exchange, symbol, order_id, side, price, amount, cost, "
+                "timestamp, strategy) VALUES "
+                "('binance', 'BTC/USDT', 'DRY_LEGACY', 'sell', 90.0, 0.02, 1.8, "
+                "'2026-12-21T11:47:37', 'Stop loss triggered')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        storage = DataStorage(
+            storage_type="sqlite", sqlite_path=str(db_path),
+            csv_path=str(tmp_path / "csv"),
+        )
+        trades = storage.get_trade_history(limit=10)["trades"]
+        assert trades[0]["status"] == "simulated"
+        assert trades[0]["mode"] == "dry_run"
+
+
+class TestInitialEquityBaseline:
+    def test_sandbox_adopts_real_account_equity_as_baseline(self, monkeypatch):
+        engine = TradingEngine(
+            exchange_id="okx", strategy=MACrossStrategy(), symbol="BTC/USDT",
+            timeframe="5m", dry_run=False,
+        )
+        engine.order_manager.storage = None
+        monkeypatch.setattr(
+            engine.portfolio_tracker, "update",
+            lambda: type("S", (), {
+                "total_equity": 4963.15, "available_balance": 4472.47,
+                "positions": [], "unrealized_pnl": 0.0,
+            })(),
+        )
+        engine._update_portfolio()
+        assert engine._initial_equity == pytest.approx(4963.15)
+        assert engine.get_status()["account"]["initial_equity"] == pytest.approx(4963.15)
+
+    def test_dry_run_keeps_simulated_initial_capital(self):
+        engine = TradingEngine(
+            exchange_id="binance", strategy=MACrossStrategy(), symbol="BTC/USDT",
+            timeframe="5m", dry_run=True,
+        )
+        engine.order_manager.storage = None
+        assert engine._initial_equity == pytest.approx(10000.0)
+
 
 class TestStopLossExecution:
     def test_stop_loss_closes_long_position(self, monkeypatch):

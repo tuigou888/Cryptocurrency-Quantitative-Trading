@@ -32,3 +32,15 @@ def sample_ohlcv_data():
 @pytest.fixture
 def empty_df():
     return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+
+
+@pytest.fixture(autouse=True)
+def isolate_storage_paths(tmp_path, monkeypatch):
+    """Keep tests on a throwaway SQLite file instead of the real MySQL DB."""
+    from config.settings import settings
+
+    data_cfg = settings._config.setdefault("data", {})
+    monkeypatch.setitem(data_cfg, "storage_type", "sqlite")
+    monkeypatch.setitem(data_cfg, "sqlite_path", str(tmp_path / "trading.db"))
+    monkeypatch.setitem(data_cfg, "csv_path", str(tmp_path / "csv"))
+    monkeypatch.delenv("STORAGE_TYPE", raising=False)

@@ -55,6 +55,15 @@ notification:
   log_file: "logs/trading.log"
 
 data:
-  storage_type: "sqlite"
+  # mysql (默认) | sqlite | csv
+  storage_type: "${STORAGE_TYPE}"
   sqlite_path: "data/trading.db"
   csv_path: "data/csv"
+  mysql:
+    host: "${MYSQL_HOST}"
+    port: "${MYSQL_PORT}"
+    user: "${MYSQL_USER}"
+    password: "${MYSQL_PASSWORD}"
+    database: "${MYSQL_DATABASE}"
+    charset: "utf8mb4"
+    connect_timeout: 5
