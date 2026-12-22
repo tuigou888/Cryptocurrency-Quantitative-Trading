@@ -1,3 +1,4 @@
+import math
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -5,11 +6,22 @@ from typing import Any, Optional
 
 from exchange.base import Order, OrderSide, OrderType, OrderStatus, MarketType
 from exchange.ccxt_connector import ExchangeFactory
+from exchange.errors import describe_exchange_error
 from strategy.base import Signal, SignalType
 from risk.manager import RiskManager, RiskCheckResult
 from data.storage import DataStorage
 from utils.logger import logger
 from utils.structured_logging import structured_logger
+
+
+def _to_float(value: Any, default: float = 0.0) -> float:
+    """Best-effort float conversion for exchange/order fields."""
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 @dataclass
@@ -40,18 +52,24 @@ class ExecutedTrade:
     order: Order
     signal: Signal
     risk_check: RiskCheckResult
+    base_amount: float = 0.0
+    contracts: Optional[float] = None
     timestamp: datetime = field(default_factory=datetime.now)
 
 
 class OrderManager:
     def __init__(self, exchange_id: str, risk_manager: RiskManager,
                  storage: DataStorage = None, dry_run: bool = False,
-                 market_type: MarketType = MarketType.SPOT):
+                 market_type: MarketType = MarketType.SPOT,
+                 config_id: Optional[str] = None,
+                 sandbox: bool = False):
         self.exchange_id = exchange_id
         self.risk_manager = risk_manager
         self.storage = storage
         self.dry_run = dry_run
         self.market_type = market_type
+        self.config_id = config_id
+        self.sandbox = sandbox
 
         self._open_orders: dict[str, Order] = {}
         self._trade_history = deque(maxlen=50000)
@@ -60,14 +78,68 @@ class OrderManager:
     @property
     def connector(self) -> Any:
         if self._connector is None:
-            self._connector = ExchangeFactory.create(self.exchange_id, self.market_type)
+            if self.config_id:
+                self._connector = ExchangeFactory.create_from_config(self.config_id)
+            else:
+                self._connector = ExchangeFactory.create(self.exchange_id, self.market_type)
         return self._connector
 
-    def execute_signal(self, signal: Signal, equity: float) -> OrderResult:
+    def _is_derivative(self) -> bool:
+        return self.market_type in (MarketType.SWAP, MarketType.FUTURE)
+
+    def _to_order_amount(self, symbol: str, base_amount: float) -> float:
+        """Convert a base-currency amount to the exchange's order units.
+
+        Spot orders use the base currency directly. Contract markets such as
+        OKX/Binance swaps expect a number of contracts, so divide by the
+        market's contractSize and respect its amount precision.
+        """
+        if not self._is_derivative():
+            return base_amount
+        try:
+            exchange = self.connector.exchange
+            exchange.load_markets()
+            market = exchange.market(symbol)
+            if not market:
+                return base_amount
+            contract_size = float(market.get("contractSize") or 1) or 1
+            contracts = base_amount / contract_size
+            try:
+                return float(exchange.amount_to_precision(symbol, contracts))
+            except Exception:
+                precision = (market.get("precision") or {}).get("amount")
+                if isinstance(precision, int):
+                    return round(contracts, precision)
+                if isinstance(precision, float) and precision > 0:
+                    return math.floor(contracts / precision) * precision
+                return contracts
+        except Exception as e:
+            logger.warning(f"Failed to convert amount to contracts for {symbol}: {e}")
+            return base_amount
+
+    def _to_base_amount(self, symbol: str, order_units: float) -> float:
+        """Convert exchange order units (contracts) back to base currency."""
+        if not self._is_derivative():
+            return float(order_units)
+        try:
+            exchange = self.connector.exchange
+            exchange.load_markets()
+            market = exchange.market(symbol)
+            if not market:
+                return float(order_units)
+            contract_size = float(market.get("contractSize") or 1) or 1
+            return float(order_units) * contract_size
+        except Exception as e:
+            logger.warning(f"Failed to convert contracts to base amount for {symbol}: {e}")
+            return float(order_units)
+
+    def execute_signal(self, signal: Signal, equity: float,
+                       risk_check: Optional[RiskCheckResult] = None) -> OrderResult:
         if signal.signal_type == SignalType.HOLD:
             return OrderResult.failure("Signal type is HOLD")
 
-        risk_check = self.risk_manager.check_signal(signal, equity)
+        if risk_check is None:
+            risk_check = self.risk_manager.check_signal(signal, equity)
         if not risk_check.approved:
             logger.warning(f"Signal rejected by risk manager: {risk_check.reason}")
             return OrderResult.failure(f"Risk rejected: {risk_check.reason}")
@@ -76,13 +148,21 @@ class OrderManager:
         if order_side is None:
             return OrderResult.failure(f"Unknown signal type: {signal.signal_type}")
 
-        amount = signal.amount or risk_check.adjusted_amount
-        if not amount or amount <= 0:
+        amount = float(signal.amount or risk_check.adjusted_amount or 0)
+        if amount <= 0:
             logger.warning("No valid amount for order")
             return OrderResult.failure("No valid amount for order")
 
+        order_amount = float(self._to_order_amount(signal.symbol, amount))
+        if order_amount <= 0:
+            logger.warning(
+                f"Order amount too small after contract conversion: "
+                f"base={amount} contracts={order_amount}"
+            )
+            return OrderResult.failure("No valid amount for order")
+
         order_type = signal.order_type
-        price = signal.price if order_type == OrderType.LIMIT else None
+        price = float(signal.price) if order_type == OrderType.LIMIT else None
 
         if self.dry_run:
             order = Order(
@@ -90,40 +170,56 @@ class OrderManager:
                 symbol=signal.symbol,
                 side=order_side,
                 order_type=order_type,
-                price=signal.price,
-                amount=amount,
+                price=float(signal.price),
+                amount=order_amount,
                 status=OrderStatus.FILLED,
-                filled=amount,
-                cost=amount * signal.price,
+                filled=order_amount,
+                cost=amount * float(signal.price),
                 timestamp=datetime.now(),
                 exchange=self.exchange_id,
             )
-            logger.info(f"[DRY RUN] Order: {order_side.value} {amount} {signal.symbol} @ {signal.price}")
+            logger.info(
+                f"[DRY RUN] Order: {order_side.value} {order_amount} {signal.symbol} "
+                f"(base={amount:.8f}) @ {signal.price}"
+            )
         else:
             try:
                 params = {}
-                if signal.stop_loss:
-                    params["stopLoss"] = {"triggerPrice": signal.stop_loss}
-                if signal.take_profit:
-                    params["takeProfit"] = {"triggerPrice": signal.take_profit}
+                if signal.stop_loss is not None:
+                    params["stopLoss"] = {"triggerPrice": float(signal.stop_loss)}
+                if signal.take_profit is not None:
+                    params["takeProfit"] = {"triggerPrice": float(signal.take_profit)}
 
                 order = self.connector.create_order(
                     symbol=signal.symbol,
                     side=order_side,
                     order_type=order_type,
-                    amount=amount,
+                    amount=order_amount,
                     price=price,
                     params=params if params else None,
                 )
+                order = self._enrich_order(order, signal, order_amount, price)
             except Exception as e:
-                error_msg = f"Order execution failed: {e}"
+                error_msg = f"Order execution failed: {describe_exchange_error(e)}"
                 logger.error(error_msg)
                 return OrderResult.failure(error_msg)
+
+        filled_units = _to_float(order.filled)
+        if order.status == OrderStatus.FILLED and filled_units <= 0:
+            filled_units = _to_float(order.amount, order_amount)
+        if filled_units > 0:
+            base_amount = self._to_base_amount(signal.symbol, filled_units)
+        else:
+            base_amount = amount
+        contracts = _to_float(order.amount, order_amount) if self._is_derivative() else None
+        fill_price = _to_float(order.price, _to_float(signal.price))
 
         trade = ExecutedTrade(
             order=order,
             signal=signal,
             risk_check=risk_check,
+            base_amount=base_amount,
+            contracts=contracts,
         )
         self._trade_history.append(trade)
 
@@ -132,33 +228,106 @@ class OrderManager:
             action="executed",
             symbol=signal.symbol,
             side=order_side.value,
-            amount=amount,
-            price=signal.price,
+            amount=base_amount,
+            price=fill_price,
             pnl=None,
             dry_run=self.dry_run,
             risk_level=risk_check.risk_level,
+            contracts=contracts,
         )
 
         if order.status in (OrderStatus.OPEN, OrderStatus.PENDING):
             self._open_orders[order.id] = order
 
-        if self.storage and order.status == OrderStatus.FILLED:
-            self.storage.save_trade(
-                exchange=self.exchange_id,
-                symbol=signal.symbol,
-                order_id=order.id,
-                side=order.side.value,
-                price=order.price,
-                amount=order.amount,
-                cost=order.cost,
-                strategy=signal.reason,
-            )
+        if self.storage:
+            cost = _to_float(order.cost)
+            if cost <= 0 and fill_price and base_amount:
+                cost = fill_price * base_amount
+            try:
+                self.storage.save_trade(
+                    exchange=self.exchange_id,
+                    symbol=signal.symbol,
+                    order_id=order.id,
+                    side=order.side.value,
+                    price=order.price,
+                    amount=base_amount,
+                    cost=cost,
+                    strategy=signal.reason,
+                    contracts=contracts,
+                    status=order.status.value,
+                    config_id=self.config_id,
+                )
+            except Exception as e:
+                # Persisting history must never break live order execution.
+                logger.warning(f"Failed to persist trade history for {order.id}: {e}")
 
+        if self.dry_run:
+            mode = "DRY RUN"
+        elif self.sandbox:
+            mode = "SANDBOX"
+        else:
+            mode = "LIVE"
+        contracts_text = f" ({contracts} contracts)" if contracts is not None else ""
         logger.info(
-            f"Trade executed: {order_side.value} {amount} {signal.symbol} @ {signal.price:.2f} "
-            f"| Risk: {risk_check.risk_level} | {'DRY RUN' if self.dry_run else 'LIVE'}"
+            f"Trade executed: {order_side.value} {base_amount:.8f} {signal.symbol}"
+            f"{contracts_text} @ {fill_price:.2f} "
+            f"| Risk: {risk_check.risk_level} | {mode}"
         )
         return OrderResult.success_result(order, trade)
+
+    def _enrich_order(self, order: Order, signal: Signal, order_amount: float,
+                      limit_price: Optional[float]) -> Order:
+        """Fill in fields exchanges omit from the create-order response.
+
+        OKX returns only ordId/sCode/sMsg on placement, so ccxt's parsed
+        order has no status/price/amount. Query the order once and fall back
+        to the signal values if the query fails.
+        """
+        if order.symbol == "":
+            order.symbol = signal.symbol
+        if not order.amount:
+            order.amount = order_amount
+        if not order.price:
+            order.price = float(limit_price or signal.price)
+
+        if order.id:
+            try:
+                fetched = self.connector.get_order(order.id, signal.symbol)
+                if fetched:
+                    order.status = fetched.status
+                    order.filled = fetched.filled or order.filled
+                    order.remaining = fetched.remaining or order.remaining
+                    order.cost = fetched.cost or order.cost
+                    order.amount = fetched.amount or order.amount
+                    # Prefer the actual average/fill price when present.
+                    if fetched.price:
+                        order.price = float(fetched.price)
+                    order.params = fetched.params
+            except Exception as e:
+                logger.warning(f"Failed to fetch order details for {order.id}: {e}")
+
+        if order.status == OrderStatus.FILLED and not order.filled:
+            order.filled = order.amount
+        return order
+
+    def cancel_order(self, order_id: str, symbol: Optional[str] = None) -> bool:
+        """Cancel a single order and drop it from the local open-order map."""
+        order = self._open_orders.get(order_id)
+        target_symbol = symbol or (order.symbol if order else "")
+        if self.dry_run:
+            if order:
+                order.status = OrderStatus.CANCELED
+            self._open_orders.pop(order_id, None)
+            logger.info(f"[DRY RUN] Canceled order: {order_id}")
+            return True
+        try:
+            self.connector.cancel_order(order_id, target_symbol)
+            self._open_orders.pop(order_id, None)
+            logger.info(f"Canceled order: {order_id}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to cancel order {order_id}: {e}")
+            return False
 
     def cancel_open_orders(self, symbol: Optional[str] = None) -> list[Order]:
         canceled = []

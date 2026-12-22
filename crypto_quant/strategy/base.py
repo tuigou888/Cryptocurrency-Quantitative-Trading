@@ -123,7 +123,7 @@ class BaseStrategy(ABC):
                 action="generated",
                 symbol=signal.symbol,
                 side=signal.signal_type.value,
-                amount=signal.amount or 0,
+                amount=signal.amount,
                 price=signal.price,
                 pnl=None,
                 strategy=self.strategy_id,

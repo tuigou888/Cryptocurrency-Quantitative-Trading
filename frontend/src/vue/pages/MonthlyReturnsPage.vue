@@ -1,24 +1,30 @@
 <template>
   <div class="page-container">
-    <h1 class="page-header">
-      <span class="page-header-icon">
-        <Icons name="calendar" :size="20" />
-      </span>
-      月度收益分析
-    </h1>
+    <header class="page-header">
+      <div class="page-header-main">
+        <span class="page-header-icon">
+          <Icons name="calendar" :size="21" />
+        </span>
+        <div>
+          <h1 class="page-title">月度收益分析</h1>
+          <p class="page-subtitle">按月度查看策略收益分布与胜率</p>
+        </div>
+      </div>
+    </header>
 
     <div class="controls">
       <div class="control-group">
-        <label>策略</label>
-        <select v-model="strategy" @change="loadData">
+        <label for="monthly-strategy">策略</label>
+        <select id="monthly-strategy" v-model="strategy" @change="loadData">
           <option value="ma_cross">MA均线交叉</option>
           <option value="rsi">RSI超买超卖</option>
           <option value="grid">网格交易</option>
+          <option value="macd">MACD指标</option>
         </select>
       </div>
       <div class="control-group">
-        <label>天数</label>
-        <input type="number" v-model.number="days" min="30" max="365" @change="loadData" />
+        <label for="monthly-days">天数</label>
+        <input id="monthly-days" type="number" v-model.number="days" min="1" max="365" @change="loadData" />
       </div>
       <button class="btn btn-primary" @click="loadData" :disabled="loading">
         <Icons v-if="loading" name="refresh-cw" :size="16" class="spin" />
@@ -28,30 +34,55 @@
     </div>
 
     <div v-if="error" class="error-state">
-      <Icons name="alert-triangle" :size="24" class="error-state-icon" />
+      <Icons name="alert-triangle" :size="26" class="error-state-icon" />
       <div class="error-state-title">加载失败</div>
       <div class="error-state-desc">{{ error }}</div>
       <button class="btn btn-primary" @click="loadData">
-        <Icons name="refresh-cw" :size="16" />
+        <Icons name="refresh-cw" :size="15" />
         重试
       </button>
     </div>
 
-    <div v-else-if="chartData">
+    <template v-else-if="chartData">
       <div class="metrics-row">
-        <MetricCard label="总收益率" :value="metrics.totalReturn" type="percent" />
-        <MetricCard label="最大月收益" :value="metrics.maxReturn" type="percent" positive />
-        <MetricCard label="最大月亏损" :value="metrics.minReturn" type="percent" :positive="false" />
-        <MetricCard label="盈利月份占比" :value="metrics.winRate" type="percent" />
+        <MetricCard
+          label="总收益率"
+          :value="metrics.totalReturn"
+          type="percent"
+          :tone="signTone(metrics.totalReturn)"
+          hint="各月收益累计"
+        />
+        <MetricCard
+          label="最大月收益"
+          :value="metrics.maxReturn"
+          type="percent"
+          tone="positive"
+          hint="单月最佳表现"
+        />
+        <MetricCard
+          label="最大月亏损"
+          :value="metrics.minReturn"
+          type="percent"
+          tone="negative"
+          hint="单月最差表现"
+        />
+        <MetricCard
+          label="盈利月份占比"
+          :value="metrics.winRate"
+          type="percent"
+          hint="正收益月份比例"
+        />
       </div>
 
-      <div class="chart-box">
-        <QuantChart :chartData="chartData" title="月度收益热力图" height="500px" :loading="loading" />
+      <div class="charts-row">
+        <div class="chart-box chart-full">
+          <QuantChart :chartData="chartData" title="月度收益热力图" height="480px" :loading="loading" />
+        </div>
       </div>
-    </div>
+    </template>
 
     <div v-else-if="!loading" class="empty-state">
-      <Icons name="calendar" :size="48" class="empty-state-icon" />
+      <Icons name="calendar" :size="26" class="empty-state-icon" />
       <div class="empty-state-title">暂无月度收益数据</div>
       <div class="empty-state-desc">选择策略并点击加载数据</div>
       <button class="btn btn-primary" @click="loadData">
@@ -63,18 +94,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onUnmounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import QuantChart from '@components/QuantChart.vue';
 import MetricCard from '@components/MetricCard.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
-import type { ChartData } from '@shared/types';
+import type { HeatmapChartData } from '@shared/types';
 
 const strategy = ref('ma_cross');
 const days = ref(180);
 const loading = ref(false);
 const error = ref<string | null>(null);
-const chartData = ref<ChartData | null>(null);
+const chartData = ref<HeatmapChartData | null>(null);
 const abortController = new AbortController();
 
 const metrics = ref({
@@ -88,6 +119,11 @@ onUnmounted(() => {
   abortController.abort();
 });
 
+function signTone(value: number): 'positive' | 'negative' | 'default' {
+  if (value === 0) return 'default';
+  return value > 0 ? 'positive' : 'negative';
+}
+
 async function loadData() {
   loading.value = true;
   error.value = null;
@@ -96,8 +132,8 @@ async function loadData() {
       strategy_id: strategy.value,
       days: days.value,
     }, abortController.signal);
-    chartData.value = res.data as ChartData;
-    computeMetrics(res.data as ChartData);
+    chartData.value = res.data as HeatmapChartData;
+    computeMetrics(chartData.value);
   } catch (e) {
     console.error('月度收益加载失败:', e);
     error.value = e instanceof Error ? e.message : '未知错误';
@@ -107,11 +143,11 @@ async function loadData() {
   }
 }
 
-function computeMetrics(data: ChartData) {
+function computeMetrics(data: HeatmapChartData) {
   const series = data.series?.[0];
   if (!series?.data) return;
 
-  const values = series.data.map((d: Record<string, unknown>) => Number(d.value) || 0);
+  const values = series.data.map((d) => Number(d.value) || 0);
   if (values.length === 0) return;
 
   const positiveCount = values.filter(v => v > 0).length;
@@ -122,44 +158,6 @@ function computeMetrics(data: ChartData) {
     winRate: parseFloat(((positiveCount / values.length) * 100).toFixed(1)),
   };
 }
+
+onMounted(() => { loadData(); });
 </script>
-
-<style scoped>
-.spin {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.error-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 48px 24px;
-  text-align: center;
-  background: var(--bg-card);
-  border: 1px solid var(--color-danger-subtle);
-  border-radius: var(--radius-lg);
-}
-
-.error-state-icon {
-  color: var(--color-danger);
-  margin-bottom: 16px;
-}
-
-.error-state-title {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 8px;
-}
-
-.error-state-desc {
-  font-size: 14px;
-  color: var(--text-secondary);
-  margin-bottom: 20px;
-}
-</style>

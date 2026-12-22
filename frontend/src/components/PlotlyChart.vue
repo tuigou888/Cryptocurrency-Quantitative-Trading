@@ -1,11 +1,18 @@
+<script lang="ts">
+let plotlyLoadPromise: Promise<typeof window.Plotly> | null = null;
+</script>
+
 <script setup lang="ts">
-import { ref, onMounted, watch, onBeforeUnmount, computed } from 'vue';
+import { ref, onMounted, watch, onBeforeUnmount, computed, nextTick } from 'vue';
 import Icons from './Icons.vue';
+import { useTheme } from '@composables/useTheme';
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(defineProps<{
   data?: unknown[];
-  layout?: unknown;
-  config?: unknown;
+  layout?: Record<string, unknown>;
+  config?: Record<string, unknown>;
   chart?: { data: unknown[]; layout?: unknown };
   style?: Record<string, string>;
   title?: string;
@@ -13,16 +20,21 @@ const props = withDefaults(defineProps<{
 }>(), {
   layout: () => ({}),
   config: () => ({ responsive: false, displaylogo: false }),
-  style: () => ({ width: '100%', height: '300px' }),
+  style: () => ({ width: '100%', height: '360px' }),
   title: '',
   loading: false,
 });
 
+const { theme } = useTheme();
+
+function cssVar(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
 const chartContainer = ref<HTMLElement | null>(null);
 const isLoaded = ref(false);
 const hasError = ref(false);
-
-let plotlyLoadPromise: Promise<typeof window.Plotly> | null = null;
 
 function loadPlotly(): Promise<typeof window.Plotly> {
   if (window.Plotly) {
@@ -32,11 +44,11 @@ function loadPlotly(): Promise<typeof window.Plotly> {
 
   plotlyLoadPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = 'https://cdn.plot.ly/plotly-2.27.0.min.js';
+    script.src = '/api/assets/plotly.min.js';
     script.async = true;
     script.onload = () => resolve(window.Plotly);
     script.onerror = () => {
-      hasError.value = true;
+      plotlyLoadPromise = null;
       reject(new Error('Failed to load Plotly'));
     };
     document.head.appendChild(script);
@@ -44,68 +56,95 @@ function loadPlotly(): Promise<typeof window.Plotly> {
   return plotlyLoadPromise;
 }
 
-const defaultLayout = computed(() => ({
-  template: 'plotly_dark',
-  paper_bgcolor: 'rgba(0,0,0,0)',
-  plot_bgcolor: 'rgba(0,0,0,0)',
-  font: { 
-    color: '#d1d5db',
-    family: 'Inter, JetBrains Mono, Microsoft YaHei, sans-serif',
-    size: 11,
-  },
-  margin: { l: 55, r: 18, t: 40, b: 42 },
-  xaxis: {
-    gridcolor: 'rgba(55, 65, 81, 0.35)',
-    gridwidth: 0.5,
-    zerolinecolor: 'rgba(55, 65, 81, 0.5)',
-    tickfont: { size: 10.5, color: '#9ca3af' },
-    tickformatstops: [{ dtickrange: [null, 86400000], value: '%m-%d' }, { dtickrange: [86400000, null], value: '%Y-%m' }],
-    ticklen: 3,
-    tickcolor: 'rgba(55, 65, 81, 0.4)',
-  },
-  yaxis: {
-    gridcolor: 'rgba(55, 65, 81, 0.35)',
-    gridwidth: 0.5,
-    zerolinecolor: 'rgba(55, 65, 81, 0.5)',
-    tickfont: { size: 10.5, color: '#9ca3af' },
-    ticklen: 3,
-    tickcolor: 'rgba(55, 65, 81, 0.4)',
-  },
-  hoverlabel: {
-    bgcolor: '#1f2937',
-    bordercolor: '#374151',
-    font: { color: '#f9fafb', size: 11.5, family: 'JetBrains Mono, monospace' },
-    namelength: -1,
-  },
-  showlegend: true,
-  legend: {
-    x: 0.01,
-    y: 0.99,
-    xanchor: 'left',
-    yanchor: 'top',
-    bgcolor: 'rgba(17, 24, 39, 0.9)',
-    bordercolor: 'rgba(55, 65, 81, 0.5)',
-    borderwidth: 1,
-    font: { size: 10.5, color: '#d1d5db' },
-    orientation: 'h',
-    itemclick: 'toggleothers',
-    itemdoubleclick: 'toggle',
-  },
-  bargap: 0.15,
-  bargroupgap: 0.08,
-  width: undefined,
-  height: undefined,
-}));
+const defaultLayout = computed(() => {
+  // Reference theme so layout refreshes when the user switches themes.
+  void theme.value;
+  const text = cssVar('--text-secondary', '#b8c4d6');
+  const muted = cssVar('--text-muted', '#7d8da3');
+  const grid = cssVar('--border-color-subtle', 'rgba(43,60,82,0.55)');
+  const border = cssVar('--border-color-light', '#2b3c52');
+  const elevated = cssVar('--bg-elevated', '#162131');
+  const primary = cssVar('--text-primary', '#edf2f9');
+
+  return {
+    paper_bgcolor: 'rgba(0,0,0,0)',
+    plot_bgcolor: 'rgba(0,0,0,0)',
+    font: {
+      color: text,
+      family: 'Inter, IBM Plex Sans, Noto Sans CJK SC, sans-serif',
+      size: 11,
+    },
+    margin: { l: 58, r: 18, t: 16, b: 40 },
+    xaxis: {
+      gridcolor: grid,
+      gridwidth: 0.5,
+      zerolinecolor: border,
+      tickfont: { size: 10.5, color: muted },
+      tickformatstops: [{ dtickrange: [null, 86400000], value: '%m-%d' }, { dtickrange: [86400000, null], value: '%Y-%m' }],
+      ticklen: 3,
+      tickcolor: grid,
+      linecolor: grid,
+    },
+    yaxis: {
+      gridcolor: grid,
+      gridwidth: 0.5,
+      zerolinecolor: border,
+      tickfont: { size: 10.5, color: muted },
+      ticklen: 3,
+      tickcolor: grid,
+      linecolor: grid,
+    },
+    hoverlabel: {
+      bgcolor: elevated,
+      bordercolor: border,
+      font: { color: primary, size: 11.5, family: 'JetBrains Mono, monospace' },
+      namelength: -1,
+    },
+    showlegend: true,
+    legend: {
+      x: 0.01,
+      y: 0.99,
+      xanchor: 'left',
+      yanchor: 'top',
+      bgcolor: 'rgba(0,0,0,0)',
+      bordercolor: border,
+      borderwidth: 0,
+      font: { size: 10.5, color: text },
+      orientation: 'h',
+      itemclick: 'toggleothers',
+      itemdoubleclick: 'toggle',
+    },
+    bargap: 0.3,
+    bargroupgap: 0.08,
+    width: undefined,
+    height: undefined,
+  };
+});
+
+const MERGE_KEYS = ['xaxis', 'yaxis', 'hoverlabel', 'font', 'legend', 'margin', 'title'] as const;
+
+function mergeLayout(base: Record<string, unknown>, override?: unknown): Record<string, unknown> {
+  if (!override || typeof override !== 'object') return base;
+  const merged: Record<string, unknown> = { ...base, ...(override as Record<string, unknown>) };
+  for (const key of MERGE_KEYS) {
+    const b = base[key];
+    const o = (override as Record<string, unknown>)[key];
+    if (b && o && typeof b === 'object' && typeof o === 'object' && !Array.isArray(b) && !Array.isArray(o)) {
+      merged[key] = { ...(b as Record<string, unknown>), ...(o as Record<string, unknown>) };
+    }
+  }
+  return merged;
+}
 
 function getChartSpec() {
   if (props.chart && props.chart.data) {
-    return { 
-      data: props.chart.data, 
-      layout: { ...defaultLayout.value, ...(props.chart.layout || {}) } 
+    return {
+      data: props.chart.data,
+      layout: mergeLayout(defaultLayout.value, props.chart.layout),
     };
   }
   if (props.data && props.data.length > 0) {
-    return { data: props.data, layout: { ...defaultLayout.value, ...props.layout } };
+    return { data: props.data, layout: mergeLayout(defaultLayout.value, props.layout) };
   }
   return null;
 }
@@ -136,30 +175,29 @@ async function renderChart(force = false) {
 
   try {
     const Plotly = await loadPlotly();
-    isLoaded.value = true;
     hasError.value = false;
-    
+
     const rect = chartContainer.value.getBoundingClientRect();
     const layout = {
       ...spec.layout,
       width: rect.width,
-      height: rect.height,
+      height: rect.height || 360,
     };
-    
-    const config = { 
-      responsive: false, 
+
+    const config = {
+      responsive: false,
       displaylogo: false,
-      displayModeBar: true,
-      modeBarButtonsToRemove: ['lasso2d', 'select2d'],
-      ...props.config 
+      displayModeBar: false,
+      ...props.config,
     };
-    
-    if (isLoaded.value && lastDataHash !== null) {
+
+    if (lastDataHash !== null && isLoaded.value) {
       await Plotly.react(chartContainer.value, spec.data, layout, config);
     } else {
       await Plotly.newPlot(chartContainer.value, spec.data, layout, config);
     }
-    
+
+    isLoaded.value = true;
     lastDataHash = currentDataHash;
   } catch (e) {
     console.error('Failed to render Plotly chart:', e);
@@ -171,16 +209,21 @@ async function renderChart(force = false) {
 function handleWindowResize() {
   if (renderTimer) clearTimeout(renderTimer);
   renderTimer = window.setTimeout(() => {
-    renderChart();
-  }, 300);
+    renderChart(true);
+  }, 250);
 }
 
 watch(() => [props.data, props.chart, props.layout], () => {
   if (renderTimer) clearTimeout(renderTimer);
   renderTimer = window.setTimeout(() => {
     renderChart(false);
-  }, 200);
+  }, 150);
 }, { deep: true });
+
+watch(theme, () => {
+  lastDataHash = null;
+  nextTick(() => renderChart(true));
+});
 
 onMounted(() => {
   renderChart(true);
@@ -198,9 +241,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="plotly-chart-wrapper">
-    <div v-if="title" class="chart-title">
-      <Icons name="activity" :size="16" />
-      <span>{{ title }}</span>
+    <div v-if="title" class="chart-header">
+      <div class="chart-title">
+        <span class="chart-title-mark"></span>
+        <span>{{ title }}</span>
+      </div>
     </div>
     <div ref="chartContainer" class="plotly-chart-container" :style="style">
       <div v-if="!isLoaded && !hasError" class="plotly-loading">
@@ -210,7 +255,7 @@ onBeforeUnmount(() => {
       <div v-else-if="hasError" class="plotly-error">
         <Icons name="alert-triangle" :size="24" />
         <span>图表加载失败</span>
-        <button class="btn btn-sm btn-secondary" @click="renderChart">重试</button>
+        <button class="btn btn-sm btn-secondary" @click="renderChart(true)">重试</button>
       </div>
     </div>
   </div>
@@ -219,9 +264,13 @@ onBeforeUnmount(() => {
 <style scoped>
 .plotly-chart-wrapper {
   width: 100%;
-  height: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+.chart-header {
+  margin-bottom: 12px;
 }
 
 .chart-title {
@@ -230,38 +279,59 @@ onBeforeUnmount(() => {
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 8px;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.chart-title-mark {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  flex-shrink: 0;
 }
 
 .plotly-chart-container {
-  flex: 1;
-  min-height: 250px;
   position: relative;
+  width: 100%;
+  min-width: 0;
   overflow: visible;
 }
 
-.plotly-loading {
+.plotly-loading,
+.plotly-error {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
-  min-height: 250px;
-  gap: 12px;
+  gap: 10px;
   color: var(--text-secondary);
+  background: var(--bg-card);
+  border-radius: var(--radius-md);
+  z-index: 2;
+}
+
+.loading-spinner {
+  width: 30px;
+  height: 30px;
+  border: 2.5px solid var(--border-color);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.loading-text {
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 .plotly-error {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  min-height: 250px;
-  gap: 12px;
   color: var(--color-danger);
 }
 </style>

@@ -120,12 +120,56 @@ class DataStorage:
                 amount REAL,
                 cost REAL,
                 timestamp TEXT,
-                strategy TEXT
+                strategy TEXT,
+                contracts REAL,
+                status TEXT DEFAULT 'filled',
+                config_id TEXT,
+                pnl REAL,
+                pnl_pct REAL
+            )
+        """)
+        trade_columns = {row[1] for row in c.execute("PRAGMA table_info(trades)")}
+        if "contracts" not in trade_columns:
+            c.execute("ALTER TABLE trades ADD COLUMN contracts REAL")
+        if "status" not in trade_columns:
+            c.execute("ALTER TABLE trades ADD COLUMN status TEXT DEFAULT 'filled'")
+        if "config_id" not in trade_columns:
+            c.execute("ALTER TABLE trades ADD COLUMN config_id TEXT")
+        if "pnl" not in trade_columns:
+            c.execute("ALTER TABLE trades ADD COLUMN pnl REAL")
+        if "pnl_pct" not in trade_columns:
+            c.execute("ALTER TABLE trades ADD COLUMN pnl_pct REAL")
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS equity_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                config_id TEXT,
+                timestamp TEXT NOT NULL,
+                total_equity REAL,
+                available_balance REAL,
+                unrealized_pnl REAL,
+                position_value REAL,
+                initial_equity REAL
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS position_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                config_id TEXT,
+                symbol TEXT NOT NULL,
+                side TEXT,
+                size REAL,
+                entry_price REAL,
+                mark_price REAL,
+                unrealized_pnl REAL,
+                leverage INTEGER DEFAULT 1,
+                updated_at TEXT
             )
         """)
         c.execute("CREATE INDEX IF NOT EXISTS idx_ohlcv_lookup ON ohlcv(exchange, symbol, timeframe, timestamp)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_tickers_lookup ON tickers(exchange, symbol, timestamp)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_trades_lookup ON trades(exchange, symbol, timestamp)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_equity_config_ts ON equity_snapshots(config_id, timestamp)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_positions_config ON position_snapshots(config_id)")
         conn.commit()
 
     def save_ohlcv(self, candles: list[OHLCV], exchange: str, symbol: str, timeframe: str) -> None:
@@ -304,7 +348,10 @@ class DataStorage:
             return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
 
     def save_trade(self, exchange: str, symbol: str, order_id: str, side: str,
-                   price: float, amount: float, cost: float, strategy: str = "") -> None:
+                   price: float, amount: float, cost: float, strategy: str = "",
+                   contracts: Optional[float] = None, status: str = "filled",
+                   config_id: Optional[str] = None,
+                   pnl: Optional[float] = None, pnl_pct: Optional[float] = None) -> None:
         if self.storage_type != "sqlite":
             return
 
@@ -316,9 +363,13 @@ class DataStorage:
                 conn = self._get_connection()
                 c = conn.cursor()
                 c.execute("""
-                    INSERT INTO trades (exchange, symbol, order_id, side, price, amount, cost, timestamp, strategy)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (exchange, symbol, order_id, side, price, amount, cost, datetime.now().isoformat(), strategy))
+                    INSERT INTO trades
+                        (exchange, symbol, order_id, side, price, amount, cost, timestamp,
+                         strategy, contracts, status, config_id, pnl, pnl_pct)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (exchange, symbol, order_id, side, price, amount, cost,
+                      datetime.now().isoformat(), strategy, contracts, status, config_id,
+                      pnl, pnl_pct))
                 conn.commit()
                 self._last_error = None
                 return
@@ -341,6 +392,299 @@ class DataStorage:
                 self._last_error = e
                 logger.critical(f"Permission error saving trade for {symbol}: {e}")
                 raise StorageError(f"Permission denied while saving trade: {e}", original_error=e)
+
+    def get_trade_history(self, limit: int = 50, offset: int = 0) -> Dict[str, Any]:
+        """Return persisted order/trade records, newest first."""
+        if self.storage_type != "sqlite":
+            return {"trades": [], "total": 0}
+
+        limit = max(1, min(int(limit), 500))
+        offset = max(0, int(offset))
+        try:
+            conn = self._get_connection()
+            c = conn.cursor()
+            total = c.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+            rows = c.execute(
+                """
+                SELECT id, exchange, symbol, order_id, side, price, amount, cost,
+                       timestamp, strategy, contracts, status, config_id, pnl, pnl_pct
+                FROM trades
+                ORDER BY timestamp DESC, id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            ).fetchall()
+            self._last_error = None
+        except Exception as e:
+            self._last_error = e
+            logger.error(f"Error loading trade history: {e}")
+            return {"trades": [], "total": 0}
+
+        trades = []
+        for row in rows:
+            (
+                row_id, exchange, symbol, order_id, side, price, amount, cost,
+                timestamp, strategy, contracts, status, config_id, pnl, pnl_pct,
+            ) = row
+            trades.append({
+                "id": order_id or f"db-{row_id}",
+                "time": timestamp or "",
+                "side": side or "",
+                "symbol": symbol or "",
+                "exchange": exchange or "",
+                "price": float(price or 0),
+                "amount": float(amount or 0),
+                "contracts": float(contracts) if contracts is not None else None,
+                "cost": float(cost or 0),
+                "status": status or "filled",
+                "reason": strategy or "",
+                "config_id": config_id,
+                "pnl": float(pnl) if pnl is not None else None,
+                "pnl_pct": float(pnl_pct) if pnl_pct is not None else None,
+            })
+        return {"trades": trades, "total": int(total)}
+
+    # ------------------------------------------------------------------
+    # Equity / position snapshots for the dashboard
+    # ------------------------------------------------------------------
+
+    def save_equity_snapshot(self, config_id: Optional[str], total_equity: float,
+                             available_balance: float = 0.0, unrealized_pnl: float = 0.0,
+                             position_value: float = 0.0,
+                             initial_equity: Optional[float] = None) -> None:
+        """Persist an account equity snapshot used by the home dashboard."""
+        if self.storage_type != "sqlite":
+            return
+        try:
+            conn = self._get_connection()
+            conn.execute(
+                """
+                INSERT INTO equity_snapshots
+                    (config_id, timestamp, total_equity, available_balance,
+                     unrealized_pnl, position_value, initial_equity)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    config_id,
+                    datetime.now().isoformat(),
+                    float(total_equity or 0),
+                    float(available_balance or 0),
+                    float(unrealized_pnl or 0),
+                    float(position_value or 0),
+                    float(initial_equity) if initial_equity is not None else None,
+                ),
+            )
+            conn.commit()
+            self._last_error = None
+        except Exception as e:
+            self._last_error = e
+            logger.warning(f"Failed to save equity snapshot: {e}")
+
+    def get_latest_equity_config_id(self) -> Optional[str]:
+        """Return the config_id of the most recent equity snapshot."""
+        if self.storage_type != "sqlite":
+            return None
+        try:
+            conn = self._get_connection()
+            row = conn.execute(
+                "SELECT config_id FROM equity_snapshots ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            self._last_error = None
+            return row[0] if row and row[0] else None
+        except Exception as e:
+            self._last_error = e
+            return None
+
+    def get_equity_snapshots(self, config_id: Optional[str] = None,
+                             limit: int = 500) -> List[Dict[str, Any]]:
+        """Return equity snapshots oldest-first for charting."""
+        if self.storage_type != "sqlite":
+            return []
+        limit = max(1, min(int(limit), 5000))
+        try:
+            conn = self._get_connection()
+            if config_id:
+                rows = conn.execute(
+                    """
+                    SELECT timestamp, total_equity, available_balance, unrealized_pnl,
+                           position_value, initial_equity
+                    FROM equity_snapshots
+                    WHERE config_id = ?
+                    ORDER BY timestamp DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (config_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT timestamp, total_equity, available_balance, unrealized_pnl,
+                           position_value, initial_equity
+                    FROM equity_snapshots
+                    ORDER BY timestamp DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            self._last_error = None
+        except Exception as e:
+            self._last_error = e
+            logger.warning(f"Failed to load equity snapshots: {e}")
+            return []
+
+        snapshots = [
+            {
+                "timestamp": row[0],
+                "total_equity": float(row[1] or 0),
+                "available_balance": float(row[2] or 0),
+                "unrealized_pnl": float(row[3] or 0),
+                "position_value": float(row[4] or 0),
+                "initial_equity": float(row[5]) if row[5] is not None else None,
+            }
+            for row in reversed(rows)
+        ]
+        return snapshots
+
+    def save_position_snapshots(self, config_id: Optional[str],
+                                positions: List[Dict[str, Any]]) -> None:
+        """Replace the latest position snapshot set for ``config_id``."""
+        if self.storage_type != "sqlite":
+            return
+        try:
+            conn = self._get_connection()
+            now = datetime.now().isoformat()
+            conn.execute("DELETE FROM position_snapshots WHERE config_id IS ?", (config_id,))
+            for p in positions or []:
+                conn.execute(
+                    """
+                    INSERT INTO position_snapshots
+                        (config_id, symbol, side, size, entry_price, mark_price,
+                         unrealized_pnl, leverage, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        config_id,
+                        str(p.get("symbol") or ""),
+                        p.get("side"),
+                        float(p.get("size") or 0),
+                        float(p.get("entry_price") or 0),
+                        float(p.get("mark_price") or 0),
+                        float(p.get("unrealized_pnl") or 0),
+                        int(p.get("leverage") or 1),
+                        now,
+                    ),
+                )
+            conn.commit()
+            self._last_error = None
+        except Exception as e:
+            self._last_error = e
+            logger.warning(f"Failed to save position snapshots: {e}")
+
+    def get_position_snapshots(self, config_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Load the latest persisted positions (optionally for one config)."""
+        if self.storage_type != "sqlite":
+            return []
+        try:
+            conn = self._get_connection()
+            if config_id:
+                rows = conn.execute(
+                    """
+                    SELECT symbol, side, size, entry_price, mark_price,
+                           unrealized_pnl, leverage, updated_at
+                    FROM position_snapshots
+                    WHERE config_id = ? AND size > 0
+                    ORDER BY symbol ASC
+                    """,
+                    (config_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT symbol, side, size, entry_price, mark_price,
+                           unrealized_pnl, leverage, updated_at
+                    FROM position_snapshots
+                    WHERE size > 0
+                    ORDER BY updated_at DESC, symbol ASC
+                    """
+                ).fetchall()
+            self._last_error = None
+        except Exception as e:
+            self._last_error = e
+            logger.warning(f"Failed to load position snapshots: {e}")
+            return []
+
+        return [
+            {
+                "symbol": row[0] or "",
+                "side": row[1],
+                "size": float(row[2] or 0),
+                "entry_price": float(row[3] or 0),
+                "mark_price": float(row[4] or 0),
+                "unrealized_pnl": float(row[5] or 0),
+                "leverage": int(row[6] or 1),
+                "updated_at": row[7],
+            }
+            for row in rows
+        ]
+
+    def update_trade_pnl(self, order_id: str, pnl: Optional[float],
+                         pnl_pct: Optional[float] = None) -> None:
+        """Attach realized PnL to an already persisted trade row."""
+        if self.storage_type != "sqlite" or not order_id:
+            return
+        try:
+            conn = self._get_connection()
+            conn.execute(
+                "UPDATE trades SET pnl = ?, pnl_pct = ? WHERE order_id = ?",
+                (pnl, pnl_pct, order_id),
+            )
+            conn.commit()
+            self._last_error = None
+        except Exception as e:
+            self._last_error = e
+            logger.warning(f"Failed to update trade pnl for {order_id}: {e}")
+
+    def get_trade_statistics(self, config_id: Optional[str] = None) -> Dict[str, Any]:
+        """Aggregate realized PnL and win-rate stats from persisted trades."""
+        if self.storage_type != "sqlite":
+            return {"total_trades": 0, "closed_trades": 0, "wins": 0,
+                    "losses": 0, "realized_pnl": 0.0, "win_rate": 0.0}
+        try:
+            conn = self._get_connection()
+            where = "WHERE config_id = ?" if config_id else ""
+            params = (config_id,) if config_id else ()
+            row = conn.execute(
+                f"""
+                SELECT COUNT(*),
+                       SUM(CASE WHEN pnl IS NOT NULL THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN pnl < 0 THEN 1 ELSE 0 END),
+                       COALESCE(SUM(pnl), 0)
+                FROM trades
+                {where}
+                """,
+                params,
+            ).fetchone()
+            self._last_error = None
+        except Exception as e:
+            self._last_error = e
+            logger.warning(f"Failed to compute trade statistics: {e}")
+            return {"total_trades": 0, "closed_trades": 0, "wins": 0,
+                    "losses": 0, "realized_pnl": 0.0, "win_rate": 0.0}
+
+        total = int(row[0] or 0)
+        closed = int(row[1] or 0)
+        wins = int(row[2] or 0)
+        losses = int(row[3] or 0)
+        realized = float(row[4] or 0)
+        return {
+            "total_trades": total,
+            "closed_trades": closed,
+            "wins": wins,
+            "losses": losses,
+            "realized_pnl": realized,
+            "win_rate": (wins / closed * 100) if closed > 0 else 0.0,
+        }
 
     def __del__(self):
         self.flush_pending()

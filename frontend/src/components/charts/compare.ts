@@ -1,8 +1,16 @@
-import type { EChartsOption } from 'echarts'
-import type { ChartData } from './baseConfig'
-import { baseOption, baseTooltip, baseGrid, baseXAxis, baseYAxis, getChartColors } from './baseConfig'
+import type { EChartsOption, LineSeriesOption } from 'echarts'
+import type { NumericChartData } from '@shared/types'
+import {
+  baseOption,
+  baseTooltip,
+  baseGrid,
+  baseXAxis,
+  baseYAxis,
+  getChartColors,
+  zoomSlider,
+} from './baseConfig'
 
-export function transformCompareBar(chartData: ChartData, useLarge: boolean, ct: string): EChartsOption {
+export function transformCompareBar(chartData: NumericChartData, useLarge: boolean, ct: string): EChartsOption {
   const COLORS = getChartColors()
   const commonSeriesOpts: Record<string, unknown> = {}
   if (useLarge) {
@@ -17,7 +25,7 @@ export function transformCompareBar(chartData: ChartData, useLarge: boolean, ct:
     if (isReturn) {
       color = (s?._colors || [])[i] || (v >= 0 ? COLORS.positive : COLORS.negative)
     }
-    return { value: v, itemStyle: { color } }
+    return { value: v, itemStyle: { color, borderRadius: v >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4] } }
   })
 
   const yLabel = ct === 'compare_return' ? '收益率 (%)'
@@ -30,19 +38,24 @@ export function transformCompareBar(chartData: ChartData, useLarge: boolean, ct:
   return {
     ...baseOption(chartData),
     tooltip: { ...baseTooltip(), trigger: 'axis' },
-    grid: baseGrid,
+    grid: { ...baseGrid, top: 42 },
     xAxis: {
       ...baseXAxis(chartData),
       type: 'category',
       data: chartData.x_axis.data,
-      axisLabel: { color: COLORS.textMuted, fontSize: 10.5 },
-      axisTick: { alignWithLabel: true },
+      axisLabel: { color: COLORS.textMuted, fontSize: 10.5, margin: 10, interval: 0, hideOverlap: true },
+      axisTick: { show: false, alignWithLabel: true },
     },
-    yAxis: { ...baseYAxis(), name: yLabel, nameTextStyle: { color: COLORS.text } },
+    yAxis: {
+      ...baseYAxis(),
+      name: yLabel,
+      nameTextStyle: { color: COLORS.textMuted, fontSize: 11 },
+    },
     series: [{
       name: chartData.series[0]?.name || '',
       type: 'bar',
       data: barData,
+      barMaxWidth: 44,
       label: s?.label?.show !== false
         ? {
             show: true,
@@ -60,7 +73,7 @@ export function transformCompareBar(chartData: ChartData, useLarge: boolean, ct:
   }
 }
 
-export function transformCompareEquity(chartData: ChartData, useLarge: boolean): EChartsOption {
+export function transformCompareEquity(chartData: NumericChartData, useLarge: boolean): EChartsOption {
   const COLORS = getChartColors()
   const commonSeriesOpts: Record<string, unknown> = {}
   if (useLarge) {
@@ -69,7 +82,7 @@ export function transformCompareEquity(chartData: ChartData, useLarge: boolean):
   }
 
   const colors = [COLORS.positive, COLORS.blue, COLORS.accent, COLORS.negative, '#a29bfe', '#fd79a8']
-  const series = chartData.series.map((s, idx: number) => ({
+  const series = chartData.series.map<LineSeriesOption>((s, idx: number) => ({
     name: s.name,
     type: 'line',
     data: s.data,
@@ -86,12 +99,15 @@ export function transformCompareEquity(chartData: ChartData, useLarge: boolean):
     legend: {
       data: chartData.series.map((s) => s.name),
       bottom: 0,
+      icon: 'roundRect',
+      itemWidth: 12,
+      itemHeight: 3,
       textStyle: { color: COLORS.text, fontSize: 11 },
     },
-    grid: baseGrid,
+    grid: { ...baseGrid, bottom: 68 },
     xAxis: baseXAxis(chartData),
-    yAxis: { ...baseYAxis(), name: '权益 (USDT)', nameTextStyle: { color: COLORS.text } },
-    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 25 }],
+    yAxis: { ...baseYAxis(), name: '权益 (USDT)', nameTextStyle: { color: COLORS.textMuted, fontSize: 11 } },
+    dataZoom: [{ type: 'inside' }, zoomSlider()],
     series,
   }
 }

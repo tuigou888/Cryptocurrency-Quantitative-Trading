@@ -13,6 +13,7 @@ from strategy.macd import MACDStrategy  # noqa: F401
 from backtest.engine import BacktestEngine, BacktestResult
 from config.settings import settings
 from config.constants import TradingConstants
+from dashboard.constants import finite_round
 
 
 def _make_response(chart_type: str, title: str, x_axis: dict, series: list,
@@ -250,6 +251,8 @@ def build_returns_bar(result: BacktestResult, freq: str = "daily") -> dict:
 
     freq_map = {"daily": "D", "weekly": "W", "monthly": "M"}
     freq_label = {"daily": "日", "weekly": "周", "monthly": "月"}
+    if freq not in freq_map:
+        raise ValueError(f"Unsupported return frequency: {freq}")
 
     resampled = returns.resample(freq_map[freq]).sum()
     labels = [r.strftime("%Y-%m-%d") if freq == "daily" else
@@ -327,13 +330,14 @@ def build_kline_chart(ohlcv_df: pd.DataFrame, symbol: str = TradingConstants.DEF
 
 
 def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
+    from dashboard.common import fetch_real_market_data
+
+    df = fetch_real_market_data(days)
     results = {}
     for sid, info in StrategyRegistry.list_all().items():
-        from dashboard.common import generate_sample_data
         strat = info["cls"]()
         strat.set_param("symbol", TradingConstants.DEFAULT_SYMBOL)
-        df = generate_sample_data(days)
-        engine = BacktestEngine(strat, df, initial_capital=capital)
+        engine = BacktestEngine(strat, df.copy(), initial_capital=capital)
         results[sid] = engine.run()
 
     compare_list = []
@@ -345,7 +349,7 @@ def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
             "sharpe_ratio": round(r.sharpe_ratio, 2),
             "max_drawdown_pct": round(r.max_drawdown_pct, 2),
             "win_rate": round(r.win_rate, 1),
-            "profit_factor": round(r.profit_factor, 2),
+            "profit_factor": finite_round(r.profit_factor),
             "total_trades": r.total_trades,
         })
 
@@ -433,7 +437,7 @@ def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
         subtitle="各策略最大回撤对比 (%)",
     )
 
-    return charts
+    return {key: value["data"] if isinstance(value, dict) and "code" in value else value for key, value in charts.items()}
 
 
 def build_risk_charts(result: BacktestResult) -> dict:
@@ -510,7 +514,7 @@ def build_risk_charts(result: BacktestResult) -> dict:
             [{
                 "name": "滚动夏普",
                 "type": "line",
-                "data": [round(v, 4) for v in valid.values],
+                "data": [finite_round(v, 4) for v in valid.values],
                 "symbol": "none",
                 "lineStyle": {"color": "#ffa502", "width": 1.5},
                 "markLine": {"data": [{"yAxis": 1, "label": {"formatter": "夏普=1"}, "lineStyle": {"color": "#00d4aa"}},
@@ -521,7 +525,7 @@ def build_risk_charts(result: BacktestResult) -> dict:
     else:
         charts["rolling_sharpe_chart"] = {}
 
-    return charts
+    return {key: value["data"] if isinstance(value, dict) and "code" in value else value for key, value in charts.items()}
 
 
 def _lttb_downsample(x_data: list, y_data: list, threshold: int) -> tuple:

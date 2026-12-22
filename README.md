@@ -172,6 +172,21 @@ npm run build
 - `FLASK_PORT` - Server port (default: 8501)
 - `FRONTEND_PORT` - Frontend port (default: 3000)
 
+### Exchange proxies
+
+Edit `crypto_quant/.env` and restart the Python backend. Use an HTTP proxy URL such as
+`http://127.0.0.1:7890` with your own port. The backend reads this file even when
+started from an IDE. Existing environment variables take precedence.
+
+| Variable | Scope | When empty |
+| --- | --- | --- |
+| `MARKET_DATA_PROXY` | Public Binance candles for dashboard charts and backtests | Direct connection |
+| `EXCHANGE_PROXY` | CCXT account connections, including live trading | Direct connection |
+| `SANDBOX_PROXY` | All sandbox and demo accounts | Uses `EXCHANGE_PROXY`, then system proxy settings |
+
+Keep proxy credentials in the ignored `.env` file. Public market data requests omit
+account keys. If candles are unavailable, chart endpoints return HTTP 503.
+
 ### Strategy Parameters
 Edit `crypto_quant/config/settings.py` for global settings.
 

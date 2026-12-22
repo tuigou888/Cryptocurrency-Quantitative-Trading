@@ -49,35 +49,45 @@ class GridStrategy(BaseStrategy, strategy_id="grid", display_name="网格交易"
         price = current["close"]
         symbol = self._resolve_symbol()
         amount = self.params["amount_per_grid"]
+        center = self.params["center_price"]
 
-        for i in range(len(self._grid_levels) - 1):
-            lower = self._grid_levels[i]
-            upper = self._grid_levels[i + 1]
+        # Take profit: sell a filled grid once price rises one grid step.
+        for key in sorted(self._filled_grids):
+            if key + 1 < len(self._grid_levels) and price >= self._grid_levels[key + 1]:
+                self._filled_grids.discard(key)
+                return Signal(
+                    signal_type=SignalType.SELL,
+                    symbol=symbol,
+                    price=price,
+                    amount=amount,
+                    reason=(
+                        f"Grid sell at level {key + 1}: price={price:.2f} "
+                        f"reached {self._grid_levels[key + 1]:.2f}"
+                    ),
+                )
 
-            if lower <= price < upper:
-                grid_key = i
-
-                if grid_key not in self._filled_grids:
-                    if price < self.params["center_price"]:
-                        self._filled_grids.add(grid_key)
-                        return Signal(
-                            signal_type=SignalType.BUY,
-                            symbol=symbol,
-                            price=price,
-                            amount=amount,
-                            reason=f"Grid buy at level {i}: price={price:.2f} in [{lower:.2f}, {upper:.2f})",
-                        )
-                else:
-                    if price > self.params["center_price"]:
-                        self._filled_grids.discard(grid_key)
-                        return Signal(
-                            signal_type=SignalType.SELL,
-                            symbol=symbol,
-                            price=price,
-                            amount=amount,
-                            reason=f"Grid sell at level {i}: price={price:.2f} in [{lower:.2f}, {upper:.2f})",
-                        )
-                break
+        # Buy below center when price enters an unfilled grid.
+        if center is not None and price < center:
+            grid_key = 0
+            for i in range(len(self._grid_levels) - 1):
+                lower = self._grid_levels[i]
+                upper = self._grid_levels[i + 1]
+                if lower <= price < upper:
+                    grid_key = i
+                    break
+            if grid_key not in self._filled_grids:
+                self._filled_grids.add(grid_key)
+                return Signal(
+                    signal_type=SignalType.BUY,
+                    symbol=symbol,
+                    price=price,
+                    amount=amount,
+                    reason=(
+                        f"Grid buy at level {grid_key}: price={price:.2f} "
+                        f"in [{self._grid_levels[grid_key]:.2f}, "
+                        f"{self._grid_levels[grid_key + 1]:.2f})"
+                    ),
+                )
 
         return self._default_hold_signal(symbol=symbol, price=price)
 

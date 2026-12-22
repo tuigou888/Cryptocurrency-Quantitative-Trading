@@ -11,7 +11,7 @@ export interface MetricData {
   win_rate: number
   sharpe_ratio: number
   max_drawdown_pct: number
-  profit_factor: number
+  profit_factor: number | null
   total_trades: number
   initial_capital: number
 }
@@ -43,39 +43,62 @@ export interface BundleResponse {
 
 // ==================== Chart Data Types ====================
 
+type AxisValue = string | number
+
 export interface ChartAxisData {
   type: string
-  data: unknown[]
+  data: AxisValue[]
 }
 
-export interface ChartSeries {
+export interface ChartSeries<T = number> {
   name: string
   type?: string
-  data: unknown[]
+  data: T[]
   smooth?: boolean
-  lineStyle?: Record<string, unknown>
+  lineStyle?: import('echarts').LineSeriesOption['lineStyle']
   areaStyle?: Record<string, unknown>
-  xAxisData?: unknown[]
-  yAxisData?: unknown[]
+  xAxisData?: AxisValue[]
+  yAxisData?: AxisValue[]
   _colors?: string[]
-  itemStyle?: Record<string, unknown>
+  itemStyle?: { color?: string; [key: string]: unknown }
   label?: Record<string, unknown>
-  markLine?: Record<string, unknown>
+  markLine?: import('echarts').LineSeriesOption['markLine']
 }
 
 export interface ChartAnnotation {
   type: string
+  min?: number
+  max?: number
+  inRange?: { color?: string[] }
   [key: string]: unknown
 }
 
-export interface ChartData {
-  chart_type: string
+interface ChartBase {
   title: string
   subtitle: string
   x_axis: ChartAxisData
-  series: ChartSeries[]
   annotations: ChartAnnotation[]
 }
+
+export interface NumericChartData extends ChartBase {
+  chart_type:
+    | 'equity_curve' | 'drawdown' | 'pnl_distribution' | 'rolling_sharpe' | 'return_distribution'
+    | 'daily_returns' | 'weekly_returns' | 'monthly_returns'
+    | 'compare_return' | 'compare_sharpe' | 'compare_winrate' | 'compare_maxdd' | 'compare_equity'
+  series: ChartSeries[]
+}
+
+export interface HeatmapChartData extends ChartBase {
+  chart_type: 'monthly_heatmap'
+  series: ChartSeries<{ x: AxisValue; y: AxisValue; value: number }>[]
+}
+
+export interface KlineChartData extends ChartBase {
+  chart_type: 'kline'
+  series: [] | [ChartSeries<[number, number, number, number]>, ChartSeries]
+}
+
+export type ChartData = NumericChartData | HeatmapChartData | KlineChartData
 
 // ==================== Compare API Types ====================
 
@@ -86,7 +109,7 @@ export interface CompareStrategy {
   sharpe_ratio: number
   max_drawdown_pct: number
   win_rate: number
-  profit_factor: number
+  profit_factor: number | null
   total_trades: number
 }
 
@@ -135,13 +158,24 @@ export interface ExchangeConfig {
   id: string
   name: string
   exchange_id: string
-  status: 'connected' | 'disconnected'
+  status?: 'connected' | 'disconnected'
   api_key: string
   secret: string
+  password?: string
+  has_api_key?: boolean
+  has_secret?: boolean
+  has_password?: boolean
   sandbox?: boolean
+  market_type?: string
+  last_message?: string
+  last_tested_at?: string
 }
 
 export interface ExchangeCreateData {
+  id: string
+  sandbox: boolean
+  password?: string
+  market_type: string
   name: string
   exchange_id: string
   api_key: string
@@ -151,9 +185,9 @@ export interface ExchangeCreateData {
 // ==================== Sandbox Types ====================
 
 export interface SandboxBalance {
-  asset: string
+  currency: string
   free: number
-  locked: number
+  used: number
   total: number
 }
 
@@ -170,18 +204,178 @@ export interface SandboxOrder {
 export interface SandboxPosition {
   symbol: string
   side: string
-  amount: number
+  size: number
   entry_price: number
-  current_price: number
-  pnl: number
+  mark_price: number
+  unrealized_pnl: number
 }
 
 export interface OrderData {
   symbol: string
   side: string
-  price?: string | number
-  amount: string | number
+  type: "market" | "limit"
+  price?: number
+  amount: number
   config_id: string
+}
+
+// ==================== Auto Trading Types ====================
+
+export interface TradingStrategyInfo {
+  id: string
+  name: string
+  params: Record<string, number>
+}
+
+export interface TradingStartData {
+  config_id: string
+  strategy: string
+  symbol: string
+  timeframe: string
+  dry_run: boolean
+  params: Record<string, number>
+}
+
+export interface TradingTrade {
+  id: string
+  time: string
+  side: string
+  symbol: string
+  /** Exchange or config source, present on persisted history records. */
+  exchange?: string
+  price: number
+  /** Filled quantity in the base asset (e.g. BTC), not exchange contracts. */
+  amount: number
+  /** Exchange order units (contracts) for derivatives; null for spot. */
+  contracts?: number | null
+  cost?: number
+  status: string
+  reason: string
+  config_id?: string | null
+  /** Realized PnL attached to a closing trade row, when available. */
+  pnl?: number | null
+  pnl_pct?: number | null
+}
+
+export interface TradingHistoryData {
+  trades: TradingTrade[]
+  total: number
+}
+
+export interface TradingStatusData {
+  running: boolean
+  dry_run?: boolean | null
+  sandbox?: boolean | null
+  config_id?: string | null
+  config_name?: string | null
+  exchange?: string | null
+  symbol?: string | null
+  timeframe?: string | null
+  strategy_id?: string | null
+  strategy?: {
+    name: string
+    params: Record<string, unknown>
+    position_side?: string | null
+    position_size?: number
+  } | null
+  risk?: {
+    current_equity?: number
+    peak_equity?: number
+    daily_pnl?: number
+    open_orders?: number
+    drawdown?: number
+  } | null
+  account?: {
+    total_equity?: number
+    available_balance?: number
+    initial_equity?: number
+    unrealized_pnl?: number
+    position_value?: number
+  } | null
+  position?: {
+    side?: string | null
+    size?: number
+    entry_price?: number
+    mark_price?: number
+    unrealized_pnl?: number
+    unrealized_pnl_pct?: number
+    position_value?: number
+    leverage?: number
+  }
+  open_orders?: number
+  trade_history_count?: number
+  trades?: TradingTrade[]
+  started_at?: string | null
+  last_price?: number | null
+  last_signal?: string | null
+  last_tick_at?: string | null
+  error?: string | null
+}
+
+// ==================== Dashboard Summary Types ====================
+
+export interface DashboardAccount {
+  total_equity: number
+  available_balance: number
+  initial_equity: number
+  total_return_pct: number
+  today_pnl: number
+  today_return_pct: number
+  unrealized_pnl: number
+  position_value: number
+  position_ratio: number
+  open_orders: number
+}
+
+export interface DashboardMetrics {
+  win_rate: number
+  max_drawdown_pct: number
+  sharpe_ratio: number | null
+  total_trades: number
+  closed_trades: number
+  realized_pnl: number
+}
+
+export interface DashboardPosition {
+  symbol: string
+  side: string | null
+  size: number
+  entry_price: number
+  mark_price: number
+  unrealized_pnl: number
+  unrealized_pnl_pct: number
+  position_value: number
+  allocation_pct: number
+  leverage: number
+}
+
+export interface DashboardSummary {
+  has_data: boolean
+  running: boolean
+  config_id: string | null
+  config_name: string | null
+  exchange: string | null
+  strategy_id: string | null
+  strategy: {
+    name: string
+    params: Record<string, unknown>
+  } | null
+  symbol: string | null
+  timeframe: string | null
+  dry_run: boolean | null
+  sandbox: boolean | null
+  started_at: string | null
+  last_price: number | null
+  last_signal: string | null
+  last_tick_at: string | null
+  error: string | null
+  account: DashboardAccount
+  metrics: DashboardMetrics
+  positions: DashboardPosition[]
+  equity_curve: ChartData | null
+  drawdown: ChartData | null
+  trades: TradingTrade[]
+  updated_at: string
 }
 
 // ==================== Backtest Types ====================

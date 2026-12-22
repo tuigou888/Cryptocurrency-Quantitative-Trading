@@ -1,0 +1,490 @@
+from unittest.mock import Mock
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from backtest.engine import BacktestEngine
+from core.engine import TradingEngine
+from exchange import config_manager
+import exchange.ccxt_connector as ccxt_connector
+from exchange.base import MarketType
+from exchange.ccxt_connector import ExchangeFactory
+from execution.order_manager import OrderManager
+from risk.manager import RiskManager
+from strategy.base import Signal, SignalType
+from strategy.grid import GridStrategy
+from strategy.ma_cross import MACrossStrategy
+from strategy.macd import MACDStrategy
+
+
+class TestRiskManagerFixes:
+    def test_buy_without_amount_is_sized(self):
+        rm = RiskManager()
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT", price=50000)
+        result = rm.check_signal(signal, 10000)
+        assert result.approved
+        assert signal.amount == pytest.approx(10000 * 0.1 / 50000)
+        assert result.adjusted_amount == pytest.approx(signal.amount)
+
+    def test_daily_start_equity_initialized(self):
+        rm = RiskManager()
+        rm.update_equity(10000)
+        assert rm._daily_start_equity == 10000
+        rm.update_pnl(-100)
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT", price=50000)
+        assert rm.check_signal(signal, 10000).approved
+        rm.update_pnl(-300)
+        assert not rm.check_signal(signal, 10000).approved
+
+    def test_closing_signal_allowed_after_daily_loss(self):
+        rm = RiskManager()
+        rm.update_equity(10000)
+        rm.update_pnl(-1000)
+        sell = Signal(
+            signal_type=SignalType.SELL, symbol="BTC/USDT", price=50000, amount=0.01
+        )
+        result = rm.check_signal(sell, 9000)
+        assert result.approved
+        assert sell.amount == 0.01
+
+
+class TestStrategyFixes:
+    def test_macd_bearish_cross_emits_sell_without_position_state(self):
+        strategy = MACDStrategy()
+        strategy.set_param("symbol", "BTC/USDT")
+        df = pd.DataFrame({
+            "close": [100.0, 99.0],
+            "macd_line": [0.5, 0.2],
+            "signal_line": [0.4, 0.3],
+            "histogram": [0.1, -0.1],
+            "histogram_prev": [0.2, 0.1],
+        })
+        signal = strategy.generate_signal(df)
+        assert signal.signal_type == SignalType.SELL
+        assert strategy.state.position_size == 0
+
+    def test_grid_buy_then_sell(self):
+        strategy = GridStrategy(grid_num=4, grid_range_pct=0.1, amount_per_grid=0.001)
+        strategy.set_param("symbol", "BTC/USDT")
+        strategy.set_param("center_price", 100.0)
+        strategy.calculate_indicators(pd.DataFrame({
+            "close": [100.0], "open": [100.0], "high": [100.0],
+            "low": [100.0], "volume": [1.0],
+        }))
+
+        def bar(price):
+            return pd.DataFrame({
+                "close": [price], "open": [price], "high": [price],
+                "low": [price], "volume": [1.0],
+            })
+
+        buy = strategy.generate_signal(bar(98.0))
+        assert buy.signal_type == SignalType.BUY
+        sell = strategy.generate_signal(bar(101.0))
+        assert sell.signal_type == SignalType.SELL
+
+    def test_backtest_syncs_strategy_state_and_closes_grid(self):
+        strategy = GridStrategy(grid_num=4, grid_range_pct=0.1)
+        strategy.set_param("symbol", "BTC/USDT")
+        strategy.set_param("center_price", 100.0)
+        prices = [100.0, 98.0, 101.0, 100.0]
+        df = pd.DataFrame({
+            "open": prices, "high": prices, "low": prices,
+            "close": prices, "volume": [1.0] * len(prices),
+        }, index=pd.date_range("2026-01-01", periods=len(prices), freq="5min"))
+
+        result = BacktestEngine(strategy, df, initial_capital=10000).run()
+        assert result.total_trades == 1
+        assert strategy.state.position_size == 0
+        assert strategy.state.position_side is None
+
+
+class TestSandboxConfigIntegration:
+    def teardown_method(self):
+        ExchangeFactory.reset()
+
+    def test_factory_create_from_config_uses_sandbox_credentials(self, monkeypatch):
+        cfg = {
+            "id": "demo",
+            "exchange_id": "okx",
+            "sandbox": True,
+            "market_type": "swap",
+            "api_key": "key",
+            "secret": "secret",
+            "password": "passphrase",
+        }
+        monkeypatch.setattr(config_manager, "get_exchange_config", lambda cid: cfg)
+        captured = {}
+
+        def fake_create(**kwargs):
+            captured.update(kwargs)
+            return Mock()
+
+        monkeypatch.setattr(ccxt_connector, "create_exchange_instance", fake_create)
+        connector = ExchangeFactory.create_from_config("demo")
+        assert connector.market_type == MarketType.SWAP
+        assert captured["sandbox"] is True
+        assert captured["api_key"] == "key"
+        assert captured["password"] == "passphrase"
+
+    def test_engine_uses_config_id_and_normalizes_swap_symbol(self, monkeypatch):
+        cfg = {
+            "id": "demo",
+            "exchange_id": "okx",
+            "sandbox": True,
+            "market_type": "swap",
+        }
+        monkeypatch.setattr("core.engine.get_exchange_config", lambda cid: cfg)
+        engine = TradingEngine(
+            exchange_id="binance",
+            strategy=MACrossStrategy(),
+            symbol="BTC/USDT",
+            timeframe="5m",
+            config_id="demo",
+            dry_run=True,
+        )
+        assert engine.exchange_id == "okx"
+        assert engine.market_type == MarketType.SWAP
+        assert engine.symbol == "BTC/USDT:USDT"
+        assert engine.order_manager.config_id == "demo"
+        assert engine.portfolio_tracker.config_id == "demo"
+
+    def test_order_manager_converts_base_amount_to_contracts(self):
+        connector = Mock()
+        connector.exchange = Mock()
+        connector.exchange.load_markets.return_value = None
+        connector.exchange.market.return_value = {
+            "contractSize": 0.01,
+            "precision": {"amount": 0.01},
+        }
+        connector.exchange.amount_to_precision.side_effect = lambda symbol, amount: round(amount, 2)
+
+        manager = OrderManager(
+            exchange_id="okx",
+            risk_manager=RiskManager(),
+            dry_run=True,
+            market_type=MarketType.SWAP,
+            config_id="demo",
+        )
+        manager._connector = connector
+
+        signal = Signal(
+            signal_type=SignalType.BUY,
+            symbol="BTC/USDT:USDT",
+            price=50000,
+            amount=0.02,
+        )
+        result = manager.execute_signal(signal, 10000)
+        assert result.success
+        assert result.order.amount == pytest.approx(2.0)
+        assert result.trade.base_amount == pytest.approx(0.02)
+        assert result.trade.contracts == pytest.approx(2.0)
+
+
+class TestSignalCloseAmounts:
+    def test_sell_signal_without_amount_closes_long_position(self, monkeypatch):
+        engine = TradingEngine(
+            exchange_id="binance",
+            strategy=MACrossStrategy(),
+            symbol="BTC/USDT",
+            timeframe="5m",
+            dry_run=True,
+        )
+        engine.order_manager.storage = None
+        monkeypatch.setattr(engine, "_update_portfolio", lambda: None)
+        monkeypatch.setattr(engine.portfolio_tracker, "get_total_equity", lambda: 10000.0)
+        engine._position_side = "long"
+        engine._position_size = 0.02
+        engine._entry_price = 100.0
+        engine.strategy.state.position_side = "long"
+        engine.strategy.state.position_size = 0.02
+        engine.strategy.state.entry_price = 100.0
+
+        engine._execute_signal(Signal(
+            signal_type=SignalType.SELL,
+            symbol="BTC/USDT",
+            price=105.0,
+            reason="Death cross",
+        ))
+
+        assert engine._position_side is None
+        assert engine._position_size == 0.0
+        assert engine._entry_price == 0.0
+        history = list(engine.order_manager.get_trade_history())
+        assert len(history) == 1
+        assert history[0].signal.amount == pytest.approx(0.02)
+        assert history[0].base_amount == pytest.approx(0.02)
+        assert engine.risk_manager._daily_pnl == pytest.approx((105.0 - 100.0) * 0.02)
+
+    def test_apply_close_amount_keeps_explicit_amount(self):
+        engine = TradingEngine(
+            exchange_id="binance",
+            strategy=MACrossStrategy(),
+            symbol="BTC/USDT",
+            timeframe="5m",
+            dry_run=True,
+        )
+        engine._position_side = "long"
+        engine._position_size = 0.02
+        signal = Signal(
+            signal_type=SignalType.SELL, symbol="BTC/USDT", price=105.0, amount=0.01
+        )
+        engine._apply_close_amount(signal)
+        assert signal.amount == pytest.approx(0.01)
+
+
+class TestPositionUnits:
+    def test_engine_syncs_existing_exchange_position(self, monkeypatch):
+        from datetime import datetime
+        from exchange.base import Position
+        from portfolio.tracker import PortfolioSnapshot
+
+        engine = TradingEngine(
+            exchange_id="okx",
+            strategy=MACrossStrategy(),
+            symbol="BTC/USDT",
+            timeframe="5m",
+            dry_run=False,
+        )
+        snapshot = PortfolioSnapshot(
+            timestamp=datetime.now(),
+            total_equity=4971.0,
+            available_balance=4721.8,
+            positions=[Position(
+                symbol="BTC/USDT", side="long", size=0.0109, entry_price=45580.7,
+            )],
+        )
+        monkeypatch.setattr(engine.portfolio_tracker, "update", lambda: snapshot)
+
+        engine._sync_position_from_exchange()
+
+        assert engine._position_side == "long"
+        assert engine._position_size == pytest.approx(0.0109)
+        assert engine._entry_price == pytest.approx(45580.7)
+        assert engine.strategy.state.position_side == "long"
+        assert engine.strategy.state.position_size == pytest.approx(0.0109)
+        assert engine.risk_manager._current_equity == pytest.approx(4971.0)
+
+    def test_connector_converts_contracts_to_base_size(self):
+        from exchange.base import MarketType
+        from exchange.ccxt_connector import CcxtConnector
+        connector = object.__new__(CcxtConnector)
+        connector.exchange_id = "okx"
+        connector.market_type = MarketType.SWAP
+        connector._exchange = Mock()
+        connector._exchange.fetch_positions.return_value = [{
+            "symbol": "BTC/USDT:USDT",
+            "side": "long",
+            "contracts": 1.09,
+            "contractSize": 0.01,
+            "entryPrice": 45580.7,
+            "markPrice": 45729.09,
+            "unrealizedPnl": 1.62,
+            "leverage": 2,
+        }]
+        positions = connector.get_positions()
+        assert len(positions) == 1
+        assert positions[0].size == pytest.approx(0.0109)
+
+
+class TestTradeStorage:
+    def test_save_trade_stores_base_amount_and_contracts(self, tmp_path):
+        import sqlite3
+        from data.storage import DataStorage
+        db_path = tmp_path / "trades.db"
+        storage = DataStorage(
+            storage_type="sqlite",
+            sqlite_path=str(db_path),
+            csv_path=str(tmp_path / "csv"),
+        )
+        storage.save_trade(
+            "okx", "BTC/USDT:USDT", "order-1", "buy",
+            price=45580.7, amount=0.0109, cost=496.83,
+            strategy="Golden cross", contracts=1.09,
+        )
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT amount, contracts, cost FROM trades WHERE order_id='order-1'"
+            ).fetchone()
+        finally:
+            conn.close()
+        assert row == pytest.approx((0.0109, 1.09, 496.83))
+
+    def test_trade_history_pagination_and_fields(self, tmp_path):
+        from data.storage import DataStorage
+        db_path = tmp_path / "trades.db"
+        storage = DataStorage(
+            storage_type="sqlite",
+            sqlite_path=str(db_path),
+            csv_path=str(tmp_path / "csv"),
+        )
+        storage.save_trade(
+            "okx", "BTC/USDT:USDT", "order-1", "buy",
+            price=45580.7, amount=0.0109, cost=496.83,
+            strategy="Golden cross", contracts=1.09,
+            status="filled", config_id="demo",
+        )
+        storage.save_trade(
+            "binance", "BTC/USDT", "DRY_2", "sell",
+            price=90.0, amount=0.02, cost=1.8,
+            strategy="Stop loss triggered", status="open",
+        )
+
+        first = storage.get_trade_history(limit=1, offset=0)
+        assert first["total"] == 2
+        assert first["trades"][0]["id"] == "DRY_2"
+        assert first["trades"][0]["status"] == "open"
+
+        second = storage.get_trade_history(limit=1, offset=1)
+        assert second["trades"][0]["id"] == "order-1"
+        assert second["trades"][0]["reason"] == "Golden cross"
+        assert second["trades"][0]["config_id"] == "demo"
+
+
+class TestStopLossExecution:
+    def test_stop_loss_closes_long_position(self, monkeypatch):
+        engine = TradingEngine(
+            exchange_id="binance",
+            strategy=MACrossStrategy(),
+            symbol="BTC/USDT",
+            timeframe="5m",
+            dry_run=True,
+        )
+        engine.order_manager.storage = None
+        monkeypatch.setattr(engine, "_update_portfolio", lambda: None)
+        engine._position_side = "long"
+        engine._position_size = 0.02
+        engine._entry_price = 100.0
+        engine.strategy.state.position_side = "long"
+        engine.strategy.state.position_size = 0.02
+        engine.strategy.state.entry_price = 100.0
+
+        engine._check_risk_controls(90.0)
+
+        assert engine._position_side is None
+        assert engine._position_size == 0.0
+        assert engine._entry_price == 0.0
+        assert engine.strategy.state.position_side is None
+        assert engine.risk_manager._daily_pnl == pytest.approx((90.0 - 100.0) * 0.02)
+
+
+class TestExchangeErrorMessages:
+    def test_50123_translated_to_actionable_hint(self):
+        from exchange.errors import describe_exchange_error
+        msg = describe_exchange_error(
+            'okx {"msg":"This API Key does not have trading permission for the Crypto","code":"50123"}'
+        )
+        assert "币种" in msg
+        assert "50123" in msg
+
+    def test_unknown_error_passthrough(self):
+        from exchange.errors import describe_exchange_error
+        assert describe_exchange_error("boom") == "boom"
+
+    def test_config_manager_invalidates_cached_connector(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_manager, "CONFIG_FILE", tmp_path / "configs.json")
+        config_manager.save_exchange_config("demo", {
+            "id": "demo", "exchange_id": "okx", "sandbox": True,
+            "market_type": "swap", "api_key": "k", "secret": "s", "password": "p",
+        })
+        fake = Mock()
+        monkeypatch.setattr(config_manager, "create_exchange_instance", lambda **kw: fake)
+        ExchangeFactory.create_from_config("demo")
+        assert any(k.startswith("config_demo_") for k in ExchangeFactory._instances)
+
+        config_manager.save_exchange_config("demo", {
+            "id": "demo", "exchange_id": "okx", "sandbox": True,
+            "market_type": "swap", "api_key": "k2", "secret": "s2", "password": "p",
+        })
+        assert not any(k.startswith("config_demo_") for k in ExchangeFactory._instances)
+
+
+class TestNumpyFloatNormalization:
+    def test_order_params_use_plain_floats(self):
+        connector = Mock()
+        connector.exchange = Mock()
+        connector.exchange.load_markets.return_value = None
+        connector.exchange.market.return_value = {
+            "contractSize": 0.01, "precision": {"amount": 0.01},
+        }
+        connector.exchange.amount_to_precision.side_effect = lambda s, a: round(a, 2)
+        connector.create_order.return_value = Mock(
+            id="1", symbol="BTC/USDT:USDT", side="buy",
+            order_type="market", price=45000.0, amount=0.1, status="open",
+            filled=0.0, remaining=0.1, cost=0.0,
+        )
+        manager = OrderManager(
+            exchange_id="okx", risk_manager=RiskManager(), dry_run=False,
+            market_type=MarketType.SWAP, config_id="demo",
+        )
+        manager._connector = connector
+        signal = Signal(
+            signal_type=SignalType.BUY, symbol="BTC/USDT:USDT",
+            price=np.float64(45000.0), amount=np.float64(0.001),
+        )
+        rm = RiskManager()
+        result = rm.check_signal(signal, 10000)
+        assert result.approved
+        manager.execute_signal(signal, 10000, risk_check=result)
+        kwargs = connector.create_order.call_args.kwargs
+        assert type(kwargs["params"]["stopLoss"]["triggerPrice"]) is float
+        assert type(kwargs["params"]["takeProfit"]["triggerPrice"]) is float
+        assert type(kwargs["amount"]) is float
+
+
+class TestOrderEnrichment:
+    def test_live_order_is_enriched_from_fetch_order(self):
+        from exchange.base import Order, OrderSide, OrderType, OrderStatus
+        connector = Mock()
+        connector.exchange = Mock()
+        connector.exchange.load_markets.return_value = None
+        connector.exchange.market.return_value = {"contractSize": 0.01, "precision": {"amount": 0.01}}
+        connector.exchange.amount_to_precision.side_effect = lambda s, a: round(a, 2)
+        raw_order = Order(
+            id="123", symbol="BTC/USDT:USDT", side=OrderSide.BUY,
+            order_type=OrderType.MARKET, price=0.0, amount=0.0,
+            status=OrderStatus.PENDING,
+        )
+        fetched = Order(
+            id="123", symbol="BTC/USDT:USDT", side=OrderSide.BUY,
+            order_type=OrderType.MARKET, price=45690.3, amount=0.1,
+            status=OrderStatus.FILLED, filled=0.1, remaining=0.0, cost=45.69,
+        )
+        connector.create_order.return_value = raw_order
+        connector.get_order.return_value = fetched
+
+        manager = OrderManager(
+            exchange_id="okx", risk_manager=RiskManager(), dry_run=False,
+            market_type=MarketType.SWAP, config_id="demo",
+        )
+        manager._connector = connector
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT:USDT",
+                        price=45671.0, amount=0.001)
+        result = manager.execute_signal(signal, 10000)
+        assert result.success
+        assert result.order.status == OrderStatus.FILLED
+        assert result.order.price == pytest.approx(45690.3)
+        assert result.order.amount == pytest.approx(0.1)
+        assert result.order.filled == pytest.approx(0.1)
+        assert result.trade.base_amount == pytest.approx(0.001)
+        assert result.trade.contracts == pytest.approx(0.1)
+
+    def test_cancel_order_removes_from_open_orders(self):
+        from exchange.base import Order, OrderSide, OrderType, OrderStatus
+        connector = Mock()
+        manager = OrderManager(
+            exchange_id="okx", risk_manager=RiskManager(), dry_run=False,
+            market_type=MarketType.SWAP, config_id="demo",
+        )
+        manager._connector = connector
+        order = Order(
+            id="o1", symbol="BTC/USDT:USDT", side=OrderSide.BUY,
+            order_type=OrderType.LIMIT, price=40000.0, amount=1.0,
+            status=OrderStatus.OPEN,
+        )
+        manager._open_orders["o1"] = order
+        assert manager.cancel_order("o1")
+        connector.cancel_order.assert_called_once_with("o1", "BTC/USDT:USDT")
+        assert "o1" not in manager._open_orders

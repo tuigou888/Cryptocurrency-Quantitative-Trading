@@ -1,15 +1,18 @@
-from flask import Blueprint, render_template_string
+from pathlib import Path
+
+import plotly
+from flask import Blueprint, render_template_string, send_file
 
 bp = Blueprint("pages", __name__)
 
-HTML_TEMPLATE = """
+HTML_TEMPLATE = r"""
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>CryptoQuant 量化交易仪表盘</title>
-<script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+<script src="/api/assets/plotly.min.js"></script>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
 body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0d0d1a; color: #e0e0f0; }
@@ -79,6 +82,11 @@ tr:hover td { background:rgba(0,212,170,0.04); }
   <a href="#" onclick="showPage('sandbox')">🧪 虚拟盘交易</a>
 </div>
 <div class="main">
+  <form id="trade-login" hidden onsubmit="loginTrading(event)">
+    <h1>登录交易控制台</h1>
+    <input id="dashboard-password" type="password" autocomplete="current-password" placeholder="管理员密码" required>
+    <button class="btn btn-primary">登录</button>
+  </form>
   <!-- Overview -->
   <div id="page-overview" class="page active">
     <h1>🏠 量化交易概览</h1>
@@ -279,11 +287,43 @@ tr:hover td { background:rgba(0,212,170,0.04); }
 </div>
 
 <script>
+let tradeToken = '';
+let currentPage = 'overview';
+
+async function loginTrading(event) {
+  event.preventDefault();
+  const input = document.getElementById('dashboard-password');
+  const body = JSON.stringify({username: 'admin', password: input.value});
+  input.value = '';
+  const response = await fetch('/api/auth/login', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body
+  });
+  const result = await response.json();
+  if (!result.token) return alert(result.error || '登录失败');
+  tradeToken = result.token;
+  showPage(currentPage);
+}
+
+async function tradeFetch(url, options = {}) {
+  const headers = {...options.headers, Authorization: 'Bearer ' + tradeToken};
+  const response = await fetch(url, {...options, headers});
+  if (response.status === 401) {
+    tradeToken = '';
+    showPage(currentPage);
+    throw new Error('登录已过期');
+  }
+  return response;
+}
+
 function showPage(name) {
+  currentPage = name;
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.sidebar a').forEach(a => a.classList.remove('active'));
+  const login = document.getElementById('trade-login');
+  login.hidden = Boolean(tradeToken) || !['exchanges', 'sandbox'].includes(name);
+  document.querySelector('.sidebar a[onclick*="' + name + '"]').classList.add('active');
+  if (!login.hidden) return;
   document.getElementById('page-' + name).classList.add('active');
-  event.target.classList.add('active');
   if (name === 'overview') loadOverview();
   if (name === 'compare') loadCompare();
   if (name === 'risk') loadRisk();
@@ -318,8 +358,14 @@ function buildTable(data, cols) {
   return html;
 }
 
+async function readChartResponse(response) {
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || '图表加载失败');
+  return body;
+}
+
 function loadOverview() {
-  fetch('/api/overview').then(r=>r.json()).then(d => {
+  fetch('/api/overview').then(readChartResponse).then(d => {
     let m = d.metrics;
     document.getElementById('overview-metrics').innerHTML =
       metricCard('总收益率', m.total_return_pct + '%', m.total_return_pct>=0?'positive':'negative') +
@@ -333,7 +379,7 @@ function loadOverview() {
     renderChart('chart-equity', d.equity_chart);
     renderChart('chart-kline', d.kline_chart);
     renderChart('chart-monthly', d.monthly_chart);
-  });
+  }).catch(error => alert(error.message));
 }
 
 function runBacktest() {
@@ -345,7 +391,7 @@ function runBacktest() {
   fetch('/api/backtest', {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ strategy:sid, days:+document.getElementById('bt-days').value, capital:+document.getElementById('bt-capital').value, commission:+document.getElementById('bt-commission').value, slippage:+document.getElementById('bt-slippage').value, params:params })
-  }).then(r=>r.json()).then(d => {
+  }).then(readChartResponse).then(d => {
     let m = d.metrics;
     document.getElementById('bt-metrics').innerHTML =
       metricCard('总收益率', m.total_return_pct+'%', m.total_return_pct>=0?'positive':'negative') +
@@ -366,7 +412,7 @@ function runBacktest() {
       {key:'id',label:'序号'},{key:'side',label:'方向'},{key:'entry_time',label:'入场时间'},{key:'exit_time',label:'出场时间'},
       {key:'entry_price',label:'入场价'},{key:'exit_price',label:'出场价'},{key:'pnl',label:'盈亏',color:'pnl'},{key:'pnl_pct',label:'收益率',color:'pnl'}
     ]);
-  });
+  }).catch(error => alert(error.message));
 }
 
 document.getElementById('bt-strategy').addEventListener('change', function() {
@@ -376,7 +422,7 @@ document.getElementById('bt-strategy').addEventListener('change', function() {
 });
 
 function loadCompare() {
-  fetch('/api/compare').then(r=>r.json()).then(d => {
+  fetch('/api/compare').then(readChartResponse).then(d => {
     document.getElementById('compare-table').innerHTML = buildTable(d.compare, [
       {key:'name',label:'策略'},{key:'total_return_pct',label:'收益率',color:'pnl'},{key:'sharpe_ratio',label:'夏普'},
       {key:'max_drawdown_pct',label:'最大回撤'},{key:'win_rate',label:'胜率'},{key:'profit_factor',label:'盈利因子'},
@@ -387,11 +433,11 @@ function loadCompare() {
     renderChart('cmp-chart-equity', d.equity_chart);
     renderChart('cmp-chart-winrate', d.winrate_chart);
     renderChart('cmp-chart-drawdown', d.drawdown_chart);
-  });
+  }).catch(error => alert(error.message));
 }
 
 function loadRisk() {
-  fetch('/api/risk').then(r=>r.json()).then(d => {
+  fetch('/api/risk').then(readChartResponse).then(d => {
     let s = d.summary;
     document.getElementById('risk-metrics').innerHTML =
       metricCard('最大回撤', '-'+s.max_drawdown_pct+'%', 'negative') +
@@ -405,12 +451,12 @@ function loadRisk() {
     document.getElementById('risk-table').innerHTML = buildTable(d.risk_metrics, [
       {key:'metric',label:'指标'},{key:'value',label:'值'}
     ]);
-  });
+  }).catch(error => alert(error.message));
 }
 
 function loadLive() {
   let sid = document.getElementById('live-strategy').value;
-  fetch('/api/live?strategy='+sid).then(r=>r.json()).then(d => {
+  fetch('/api/live?strategy='+sid).then(readChartResponse).then(d => {
     let m = d.metrics;
     document.getElementById('live-metrics').innerHTML =
       metricCard('当前权益', '$'+m.final_capital, m.total_return_pct>=0?'positive':'negative') +
@@ -428,7 +474,7 @@ function loadLive() {
       metricCard('止损线', '-'+rc.stop_loss_pct, 'negative') +
       metricCard('最大回撤限制', '-'+rc.max_drawdown_pct, 'negative') +
       metricCard('日损失限制', '-'+rc.max_daily_loss_pct, 'negative');
-  });
+  }).catch(error => alert(error.message));
 }
 
 let _editingConfigId = null;
@@ -455,7 +501,7 @@ function hideExchangeForm() {
 }
 
 function loadExchangeOptions() {
-  fetch('/api/exchanges/supported').then(r=>r.json()).then(d => {
+  tradeFetch('/api/exchanges/supported').then(r=>r.json()).then(d => {
     let sel = document.getElementById('ex-exchange-id');
     sel.innerHTML = '';
     d.forEach(e => {
@@ -471,7 +517,7 @@ function loadExchangeOptions() {
 }
 
 function loadExchanges() {
-  fetch('/api/exchanges').then(r=>r.json()).then(d => {
+  tradeFetch('/api/exchanges').then(r=>r.json()).then(d => {
     let html = '';
     d.forEach(ex => {
       let badge = ex.sandbox ? '<span class="badge badge-sandbox">沙箱</span>' : '<span class="badge badge-live">实盘</span>';
@@ -505,7 +551,23 @@ function saveExchange() {
   };
   let configId = _editingConfigId || document.getElementById('ex-config-id').value;
   if (!configId) { alert('请填写配置名称'); return; }
-  fetch('/api/exchanges/' + encodeURIComponent(configId), {
+  const isNew = !_editingConfigId;
+  if (isNew) {
+    data.id = configId;
+    tradeFetch('/api/exchanges', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+    }).then(r=>r.json()).then(d => {
+      if (d.success) {
+        document.getElementById('ex-test-result').innerHTML = '<div class="alert alert-success">✅ 配置已保存</div>';
+        hideExchangeForm();
+        loadExchanges();
+      } else {
+        document.getElementById('ex-test-result').innerHTML = '<div class="alert alert-error">❌ ' + (d.error || '保存失败') + '</div>';
+      }
+    });
+    return;
+  }
+  tradeFetch('/api/exchanges/' + encodeURIComponent(configId), {
     method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
   }).then(r=>r.json()).then(d => {
     if (d.success) {
@@ -513,20 +575,23 @@ function saveExchange() {
       hideExchangeForm();
       loadExchanges();
     } else {
-      document.getElementById('ex-test-result').innerHTML = '<div class="alert alert-error">❌ ' + d.error + '</div>';
+      document.getElementById('ex-test-result').innerHTML = '<div class="alert alert-error">❌ ' + (d.error || '保存失败') + '</div>';
     }
   });
 }
 
 function editExchange(configId) {
-  fetch('/api/exchanges/' + encodeURIComponent(configId)).then(r=>r.json()).then(d => {
+  tradeFetch('/api/exchanges/' + encodeURIComponent(configId)).then(r=>r.json()).then(d => {
     _editingConfigId = configId;
     document.getElementById('exchange-form-title').textContent = '编辑交易所: ' + configId;
     document.getElementById('ex-config-id').value = configId;
     document.getElementById('ex-config-id').disabled = true;
-    document.getElementById('ex-api-key').value = d.api_key || '';
-    document.getElementById('ex-secret').value = d.secret || '';
-    document.getElementById('ex-password').value = d.password || '';
+    document.getElementById('ex-api-key').value = '';
+    document.getElementById('ex-secret').value = '';
+    document.getElementById('ex-password').value = '';
+    document.getElementById('ex-api-key').placeholder = d.has_api_key ? '已配置（留空保持不变）' : '输入API Key';
+    document.getElementById('ex-secret').placeholder = d.has_secret ? '已配置（留空保持不变）' : '输入Secret';
+    document.getElementById('ex-password').placeholder = d.has_password ? '已配置（留空保持不变）' : '输入Passphrase';
     document.getElementById('ex-market-type').value = d.market_type || 'spot';
     document.getElementById('ex-sandbox').value = d.sandbox ? 'true' : 'false';
     document.getElementById('ex-rate-limit').value = d.rate_limit || 1000;
@@ -542,14 +607,14 @@ function editExchange(configId) {
 
 function delExchange(configId) {
   if (!confirm('确定删除配置 "' + configId + '"？')) return;
-  fetch('/api/exchanges/' + encodeURIComponent(configId), {method:'DELETE'}).then(r=>r.json()).then(d => {
+  tradeFetch('/api/exchanges/' + encodeURIComponent(configId), {method:'DELETE'}).then(r=>r.json()).then(d => {
     if (d.success) loadExchanges();
     else alert('删除失败: ' + d.error);
   });
 }
 
 function testConn(configId) {
-  fetch('/api/exchanges/' + encodeURIComponent(configId) + '/test').then(r=>r.json()).then(d => {
+  tradeFetch('/api/exchanges/' + encodeURIComponent(configId) + '/test').then(r=>r.json()).then(d => {
     if (d.success) alert('✅ ' + d.message);
     else alert('❌ 连接失败: ' + d.error);
   });
@@ -561,7 +626,7 @@ function testConnection() {
   document.getElementById('ex-test-result').innerHTML = '<div class="alert" style="color:#ffa502">⏳ 测试连接中...</div>';
   saveExchange();
   setTimeout(() => {
-    fetch('/api/exchanges/' + encodeURIComponent(configId) + '/test').then(r=>r.json()).then(d => {
+    tradeFetch('/api/exchanges/' + encodeURIComponent(configId) + '/test').then(r=>r.json()).then(d => {
       if (d.success) {
         document.getElementById('ex-test-result').innerHTML = '<div class="alert alert-success">✅ ' + d.message + (d.usdt_balance !== undefined ? '<br>USDT余额: ' + d.usdt_balance : '') + '</div>';
       } else {
@@ -572,13 +637,15 @@ function testConnection() {
 }
 
 function loadSandboxConfigs() {
-  fetch('/api/exchanges').then(r=>r.json()).then(d => {
+  tradeFetch('/api/exchanges').then(r=>r.json()).then(d => {
     let sel = document.getElementById('sb-config');
     sel.innerHTML = '';
-    d.forEach(ex => {
+    const configs = d.filter(ex => ex.sandbox === true);
+    if (!configs.length) sel.add(new Option('请先添加沙箱配置', ''));
+    configs.forEach(ex => {
       let opt = document.createElement('option');
       opt.value = ex.id;
-      opt.textContent = ex.name + ' (' + ex.exchange_id + ')' + (ex.sandbox ? ' [沙箱]' : ' [实盘]');
+      opt.textContent = ex.name + ' (' + ex.exchange_id + ')' + ' [沙箱]';
       sel.appendChild(opt);
     });
   });
@@ -587,7 +654,7 @@ function loadSandboxConfigs() {
 function loadSandbox() {
   let configId = document.getElementById('sb-config').value;
   if (!configId) { alert('请先选择交易所配置'); return; }
-  fetch('/api/sandbox/balance?config_id=' + encodeURIComponent(configId)).then(r=>r.json()).then(d => {
+  tradeFetch('/api/sandbox/balance?config_id=' + encodeURIComponent(configId)).then(r=>r.json()).then(d => {
     if (d.error) {
       document.getElementById('sb-balance').innerHTML = '<div class="alert alert-error">❌ ' + d.error + '</div>';
       return;
@@ -614,9 +681,9 @@ function placeOrder() {
     side: side,
     type: document.getElementById('sb-type').value,
     amount: +document.getElementById('sb-amount').value,
-    price: +document.getElementById('sb-price').value || undefined,
+    price: document.getElementById('sb-type').value === 'limit' ? +document.getElementById('sb-price').value : undefined,
   };
-  fetch('/api/sandbox/order', {
+  tradeFetch('/api/sandbox/order', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
   }).then(r=>r.json()).then(d => {
     if (d.success) {
@@ -631,7 +698,7 @@ function placeOrder() {
 function loadSandboxOrders() {
   let configId = document.getElementById('sb-config').value;
   if (!configId) return;
-  fetch('/api/sandbox/orders?config_id=' + encodeURIComponent(configId) + '&symbol=' + document.getElementById('sb-symbol').value)
+  tradeFetch('/api/sandbox/orders?config_id=' + encodeURIComponent(configId) + '&symbol=' + document.getElementById('sb-symbol').value)
     .then(r=>r.json()).then(d => {
       if (d.orders && d.orders.length) {
         document.getElementById('sb-open-orders').innerHTML = buildTable(d.orders, [
@@ -648,7 +715,7 @@ function loadSandboxOrders() {
 function cancelAllOrders() {
   let configId = document.getElementById('sb-config').value;
   let symbol = document.getElementById('sb-symbol').value;
-  fetch('/api/sandbox/orders/cancel', {
+  tradeFetch('/api/sandbox/orders/cancel', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({config_id: configId, symbol: symbol})
   }).then(r=>r.json()).then(d => {
@@ -660,7 +727,7 @@ function cancelAllOrders() {
 function loadSandboxPositions() {
   let configId = document.getElementById('sb-config').value;
   if (!configId) return;
-  fetch('/api/sandbox/positions?config_id=' + encodeURIComponent(configId))
+  tradeFetch('/api/sandbox/positions?config_id=' + encodeURIComponent(configId))
     .then(r=>r.json()).then(d => {
       if (d.positions && d.positions.length) {
         document.getElementById('sb-positions').innerHTML = buildTable(d.positions, [
@@ -679,6 +746,11 @@ loadOverview();
 </body>
 </html>
 """
+
+
+@bp.get("/api/assets/plotly.min.js")
+def plotly_script():
+    return send_file(Path(plotly.__file__).parent / "package_data" / "plotly.min.js")
 
 
 @bp.route("/")

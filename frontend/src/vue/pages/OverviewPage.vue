@@ -1,92 +1,255 @@
 <template>
   <div class="page-container">
-    <h1 class="page-header">
-      <span class="page-header-icon">
-        <Icons name="chart-line" :size="20" />
-      </span>
-      概览
-    </h1>
+    <header class="page-header">
+      <div class="page-header-main">
+        <span class="page-header-icon">
+          <Icons name="chart-line" :size="21" />
+        </span>
+        <div>
+          <h1 class="page-title">概览</h1>
+          <p class="page-subtitle">账户收益、仓位分布与当前持仓</p>
+        </div>
+      </div>
+      <div v-if="summary" class="header-meta">
+        <span class="run-pill" :class="summary.running ? 'is-running' : 'is-stopped'">
+          <span class="run-pill-dot"></span>
+          {{ summary.running ? '自动交易运行中' : '自动交易未运行' }}
+        </span>
+        <span v-if="lastUpdatedText" class="refresh-note">
+          <Icons name="clock" :size="13" />
+          更新于 {{ lastUpdatedText }}
+        </span>
+      </div>
+    </header>
 
-    <div v-if="loading" class="loading">
+    <div v-if="loading && !summary" class="loading">
       <div class="loading-spinner"></div>
-      <p class="loading-text">加载数据中...</p>
+      <p class="loading-text">加载账户数据中...</p>
     </div>
 
-    <template v-else-if="bundle">
+    <template v-else-if="summary">
+      <div v-if="summary.running || summary.config_id" class="account-strip">
+        <div class="strip-item">
+          <span class="strip-label">配置</span>
+          <span class="strip-value">{{ summary.config_name || '-' }}</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">交易所</span>
+          <span class="strip-value">{{ summary.exchange || '-' }}</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">策略</span>
+          <span class="strip-value">{{ summary.strategy?.name || summary.strategy_id || '-' }}</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">交易对</span>
+          <span class="strip-value mono">{{ summary.symbol || '-' }}</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">周期</span>
+          <span class="strip-value mono">{{ summary.timeframe || '-' }}</span>
+        </div>
+        <div class="strip-item">
+          <span class="strip-label">成交模式</span>
+          <span class="strip-value">{{ tradeModeLabel }}</span>
+        </div>
+      </div>
+
+      <div v-if="summary.error" class="alert alert-error">
+        <Icons name="alert-triangle" :size="16" />
+        <span>{{ summary.error }}</span>
+      </div>
+
       <div class="metrics-row">
         <MetricCard
-          label="总收益率"
-          :value="bundle.metrics?.total_return_pct"
-          type="percent"
-          :delta="bundle.metrics?.total_return_pct"
-        />
-        <MetricCard
-          label="最终资金"
-          :value="bundle.metrics?.final_capital"
+          label="账户总权益"
+          :value="summary.account.total_equity"
           type="currency"
         />
         <MetricCard
-          label="胜率"
-          :value="bundle.metrics?.win_rate"
+          label="累计收益率"
+          :value="summary.account.total_return_pct"
           type="percent"
+          :tone="signTone(summary.account.total_return_pct)"
         />
         <MetricCard
-          label="夏普比率"
-          :value="bundle.metrics?.sharpe_ratio"
+          label="当日盈亏"
+          :value="summary.account.today_pnl"
+          type="currency"
+          :tone="signTone(summary.account.today_pnl)"
+          :delta="summary.account.today_return_pct"
+        />
+        <MetricCard
+          label="未实现盈亏"
+          :value="summary.account.unrealized_pnl"
+          type="currency"
+          :tone="signTone(summary.account.unrealized_pnl)"
+        />
+        <MetricCard
+          label="持仓占比"
+          :value="summary.account.position_ratio"
+          type="percent"
+        />
+      </div>
+
+      <div class="metrics-row">
+        <MetricCard label="可用余额" :value="summary.account.available_balance" type="currency" />
+        <MetricCard label="持仓市值" :value="summary.account.position_value" type="currency" />
+        <MetricCard
+          label="胜率"
+          :value="summary.metrics.win_rate"
+          type="percent"
+          :hint="`已平仓 ${summary.metrics.closed_trades} 笔`"
         />
         <MetricCard
           label="最大回撤"
-          :value="bundle.metrics?.max_drawdown_pct"
+          :value="summary.metrics.max_drawdown_pct"
           type="percent"
-          :positive="false"
+          tone="negative"
+        />
+        <MetricCard
+          label="夏普比率"
+          :value="summary.metrics.sharpe_ratio"
+          :tone="signTone(summary.metrics.sharpe_ratio)"
+          :hint="summary.metrics.sharpe_ratio == null ? '快照不足' : ''"
         />
       </div>
 
-      <div class="charts-row">
-        <div class="chart-box chart-full">
-          <QuantChart :chartData="bundle.equity_curve" title="权益曲线" height="400px" :loading="loading" />
+      <template v-if="summary.has_data">
+        <div class="charts-row">
+          <div class="chart-box chart-full">
+            <QuantChart
+              :chartData="summary.equity_curve"
+              title="账户权益曲线"
+              height="340px"
+              :loading="loading"
+            />
+          </div>
         </div>
-      </div>
 
-      <div class="charts-row">
-        <div class="chart-box">
-          <QuantChart :chartData="bundle.kline" title="K线走势" height="400px" :loading="loading" />
+        <div v-if="summary.drawdown" class="charts-row">
+          <div class="chart-box chart-full">
+            <QuantChart
+              :chartData="summary.drawdown"
+              title="账户回撤曲线"
+              height="280px"
+              :loading="loading"
+            />
+          </div>
         </div>
-        <div class="chart-box">
-          <QuantChart :chartData="bundle.monthly_heatmap" title="月度收益热力图" height="400px" :loading="loading" />
-        </div>
-      </div>
 
-      <div class="page-section">
-        <h2 class="page-section-title">
-          <Icons name="bar-chart" :size="18" />
-          交易统计
-        </h2>
-        <div class="table-wrapper">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>指标</th>
-                <th>数值</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(item, index) in statsItems" :key="index">
-                <td>{{ item.label }}</td>
-                <td :class="item.class">{{ item.value }}</td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="page-section">
+          <h2 class="page-section-title">
+            <Icons name="pie-chart" :size="17" />
+            当前持仓
+            <span v-if="summary.positions.length" class="badge badge-neutral">
+              {{ summary.positions.length }} 个
+            </span>
+          </h2>
+          <div v-if="summary.positions.length" class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>交易对</th>
+                  <th>方向</th>
+                  <th class="num">数量</th>
+                  <th class="num">入场价</th>
+                  <th class="num">标记价</th>
+                  <th class="num">未实现盈亏</th>
+                  <th class="num">盈亏率</th>
+                  <th class="num">持仓市值</th>
+                  <th class="num">仓位占比</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="p in summary.positions" :key="p.symbol">
+                  <td class="font-mono">{{ p.symbol }}</td>
+                  <td>
+                    <span class="side-badge" :class="p.side === 'long' ? 'buy' : 'sell'">
+                      {{ p.side === 'long' ? '多' : '空' }}
+                    </span>
+                  </td>
+                  <td class="font-mono num">{{ formatNumber(p.size) }}</td>
+                  <td class="font-mono num">${{ formatNumber(p.entry_price) }}</td>
+                  <td class="font-mono num">${{ formatNumber(p.mark_price) }}</td>
+                  <td class="font-mono num" :class="signClass(p.unrealized_pnl)">
+                    {{ formatSignedMoney(p.unrealized_pnl) }}
+                  </td>
+                  <td class="font-mono num" :class="signClass(p.unrealized_pnl_pct)">
+                    {{ formatSignedPercent(p.unrealized_pnl_pct) }}
+                  </td>
+                  <td class="font-mono num">${{ formatNumber(p.position_value) }}</td>
+                  <td class="font-mono num">{{ p.allocation_pct.toFixed(2) }}%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="empty-inline">当前无持仓</div>
         </div>
+
+        <div class="page-section">
+          <h2 class="page-section-title">
+            <Icons name="list" :size="17" />
+            最近成交
+            <span v-if="summary.trades.length" class="badge badge-neutral">
+              {{ summary.trades.length }} 笔
+            </span>
+          </h2>
+          <div v-if="summary.trades.length" class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>方向</th>
+                  <th>交易对</th>
+                  <th class="num">价格</th>
+                  <th class="num">数量</th>
+                  <th class="num">已实现盈亏</th>
+                  <th>状态</th>
+                  <th>原因</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="t in summary.trades" :key="t.id">
+                  <td class="time-cell">{{ formatTime(t.time) }}</td>
+                  <td>
+                    <span class="side-badge" :class="t.side">{{ t.side.toUpperCase() }}</span>
+                  </td>
+                  <td class="font-mono">{{ t.symbol }}</td>
+                  <td class="font-mono num">${{ formatNumber(t.price) }}</td>
+                  <td class="font-mono num">{{ formatNumber(t.amount) }}</td>
+                  <td class="font-mono num" :class="t.pnl != null ? signClass(t.pnl) : ''">
+                    {{ t.pnl != null ? formatSignedMoney(t.pnl) : '--' }}
+                  </td>
+                  <td><span class="badge badge-neutral">{{ t.status }}</span></td>
+                  <td>{{ t.reason || '-' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="empty-inline">暂无成交记录，启动自动交易后会在这里显示</div>
+        </div>
+      </template>
+
+      <div v-else class="empty-state">
+        <Icons name="activity" :size="26" class="empty-state-icon" />
+        <div class="empty-state-title">暂无交易账户数据</div>
+        <div class="empty-state-desc">
+          请在「实时交易」页选择沙盒配置并启动自动交易，账户收益、仓位与持仓会显示在这里。
+        </div>
+        <router-link class="btn btn-primary" to="/live">
+          <Icons name="zap" :size="15" />
+          前往实时交易
+        </router-link>
       </div>
     </template>
 
     <div v-else class="empty-state">
-      <Icons name="alert-triangle" :size="48" class="empty-state-icon" />
+      <Icons name="alert-triangle" :size="26" class="empty-state-icon" />
       <div class="empty-state-title">无法加载数据</div>
-      <div class="empty-state-desc">请检查网络连接或稍后重试</div>
-      <button class="btn btn-primary" @click="loadData">
-        <Icons name="refresh-cw" :size="16" />
+      <div class="empty-state-desc">{{ loadError }}</div>
+      <button class="btn btn-primary" @click="loadData()">
+        <Icons name="refresh-cw" :size="15" />
         重试
       </button>
     </div>
@@ -98,40 +261,175 @@ import { ref, onMounted, onUnmounted, computed } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
-import { chartApi } from '@shared/chartApi';
-import type { BundleResponse } from '@shared/types';
+import { dashboardApi } from '@shared/api';
+import type { DashboardSummary } from '@shared/types';
 
 const loading = ref(true);
-const bundle = ref<BundleResponse | null>(null);
+const summary = ref<DashboardSummary | null>(null);
+const loadError = ref('');
+const lastUpdated = ref<Date | null>(null);
 const abortController = new AbortController();
+let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-onUnmounted(() => {
-  abortController.abort();
+const tradeModeLabel = computed(() => {
+  const s = summary.value;
+  if (!s || s.dry_run == null) return '-';
+  if (s.dry_run) return '本地模拟成交';
+  return s.sandbox === false ? '实盘真实下单' : '模拟盘真实下单';
 });
 
-const statsItems = computed(() => {
-  if (!bundle.value?.metrics) return [];
-  const m = bundle.value.metrics;
-  return [
-    { label: '盈利因子', value: m.profit_factor?.toFixed(2) ?? '--', class: '' },
-    { label: '总交易次数', value: m.total_trades ?? '--', class: '' },
-    { label: '初始资金', value: m.initial_capital ? `$${m.initial_capital.toLocaleString()}` : '--', class: '' },
-    { label: '最终资金', value: m.final_capital ? `$${m.final_capital.toLocaleString()}` : '--', class: m.final_capital >= (m.initial_capital || 0) ? 'positive' : 'negative' },
-  ];
+const lastUpdatedText = computed(() => {
+  if (!lastUpdated.value) return '';
+  return lastUpdated.value.toLocaleTimeString('zh-CN', { hour12: false });
 });
 
-async function loadData() {
-  loading.value = true;
+function signTone(value: number | null | undefined): 'positive' | 'negative' | 'default' {
+  if (value == null) return 'default';
+  return value >= 0 ? 'positive' : 'negative';
+}
+
+function signClass(value: number | null | undefined): string {
+  if (value == null) return '';
+  if (value > 0) return 'positive';
+  if (value < 0) return 'negative';
+  return '';
+}
+
+function formatNumber(value: number | null | undefined): string {
+  if (value == null) return '--';
+  return value.toLocaleString('en-US', { maximumFractionDigits: 6 });
+}
+
+function formatSignedMoney(value: number): string {
+  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
+  return `${sign}$${Math.abs(value).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatSignedPercent(value: number): string {
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${value.toFixed(2)}%`;
+}
+
+function formatTime(value?: string | null): string {
+  if (!value) return '-';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+async function loadData(options: { silent?: boolean } = {}) {
+  if (!options.silent) loading.value = true;
   try {
-    const res = await chartApi.getBundle({}, abortController.signal);
-    bundle.value = res.data as BundleResponse;
+    summary.value = await dashboardApi.getSummary(abortController.signal);
+    lastUpdated.value = new Date();
+    loadError.value = '';
   } catch (e) {
+    if (options.silent) return;
+    loadError.value = e instanceof Error ? e.message : '加载失败，请稍后重试。';
     console.error('加载概览失败:', e);
-    bundle.value = null;
+    summary.value = null;
   } finally {
     loading.value = false;
   }
 }
 
-onMounted(() => { loadData(); });
+onMounted(async () => {
+  await loadData();
+  pollTimer = setInterval(() => loadData({ silent: true }), 5000);
+});
+
+onUnmounted(() => {
+  abortController.abort();
+  if (pollTimer) clearInterval(pollTimer);
+});
 </script>
+
+<style scoped>
+.header-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.run-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.run-pill.is-running {
+  background: var(--color-success-subtle);
+  color: var(--color-success);
+  border-color: rgba(63, 185, 80, 0.25);
+}
+
+.run-pill.is-stopped {
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  border-color: var(--border-color);
+}
+
+.run-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.refresh-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.strip-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.strip-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.strip-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strip-value.mono {
+  font-family: var(--font-mono);
+}
+</style>

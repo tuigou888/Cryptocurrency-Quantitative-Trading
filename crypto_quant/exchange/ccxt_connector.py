@@ -4,6 +4,7 @@ from typing import Callable, Dict, Optional
 
 import ccxt
 
+from exchange.factory import create_exchange_instance
 from exchange.base import (
     BaseExchange, Ticker, OHLCV, Order, Position, Balance,
     AccountInfo, OrderSide, OrderType, OrderStatus, MarketType,
@@ -32,9 +33,18 @@ NON_RETRYABLE_EXCEPTIONS = (
 
 
 class CcxtConnector(BaseExchange):
-    def __init__(self, exchange_id: str, market_type: MarketType = MarketType.SPOT):
+    def __init__(
+        self,
+        exchange_id: str,
+        market_type: MarketType = MarketType.SPOT,
+        *,
+        public_only=False,
+        exchange_config: Optional[dict] = None,
+    ):
+        self.public_only = public_only
         self.exchange_id = exchange_id
         self.market_type = market_type
+        self.exchange_config = exchange_config
         self._exchange = self._create_exchange()
         self._circuit_breaker = CircuitBreaker(
             failure_threshold=5,
@@ -42,12 +52,25 @@ class CcxtConnector(BaseExchange):
         )
 
     def _create_exchange(self) -> ccxt.Exchange:
-        exchange_config = settings.exchanges.get(self.exchange_id)
+        if self.public_only:
+            exchange_config = settings.exchanges.get(self.exchange_id)
+            if not exchange_config:
+                raise ValueError(f"Exchange '{self.exchange_id}' not found in config")
+            return create_exchange_instance(
+                exchange_id=self.exchange_id,
+                public_only=True,
+                options=exchange_config.get("public_options", {}),
+                rate_limit=exchange_config.get("rate_limit", 1000),
+            )
+
+        # Prefer an explicit config (e.g. a saved sandbox/demo account) over
+        # the static exchanges.yaml credentials.
+        exchange_config = self.exchange_config or settings.exchanges.get(self.exchange_id)
         if not exchange_config:
             raise ValueError(f"Exchange '{self.exchange_id}' not found in config")
 
         exchange = create_exchange_instance(
-            exchange_id=self.exchange_id,
+            exchange_id=exchange_config.get("exchange_id", self.exchange_id),
             api_key=exchange_config.get("api_key", ""),
             secret=exchange_config.get("secret", ""),
             password=exchange_config.get("password", ""),
@@ -183,9 +206,13 @@ class CcxtConnector(BaseExchange):
             raise RuntimeError(f"Circuit breaker open for {self.exchange_id}")
 
         last_error = None
-        for attempt in range(3):
+        attempts = 1 if self.public_only else 3
+        params = {}
+        if self.public_only and limit > 1000:
+            params = {"paginate": True, "paginationCalls": (limit + 999) // 1000, "maxRetries": 1}
+        for attempt in range(attempts):
             try:
-                raw_candles = self._exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
+                raw_candles = self._exchange.fetch_ohlcv(symbol, timeframe, limit=limit, params=params)
                 self._circuit_breaker.record_success()
                 candles = []
                 for c in raw_candles:
@@ -200,13 +227,13 @@ class CcxtConnector(BaseExchange):
                 return candles
             except ccxt.BaseError as e:
                 last_error = e
-                if attempt < 2:
+                if attempt + 1 < attempts:
                     delay = 1.0 * (2 ** attempt)
                     logger.warning(f"OHLCV fetch attempt {attempt + 1} failed: {e}, retrying in {delay}s")
                     time.sleep(delay)
                 else:
                     self._circuit_breaker.record_failure()
-                    logger.error(f"Failed to fetch OHLCV for {symbol} after 3 attempts: {e}")
+                    logger.error(f"Failed to fetch OHLCV for {symbol}: {type(e).__name__}")
             except Exception as e:
                 self._circuit_breaker.record_failure()
                 logger.error(f"Unexpected error fetching OHLCV for {symbol}: {e}")
@@ -233,17 +260,21 @@ class CcxtConnector(BaseExchange):
                 params=params,
             )
             order = self._parse_order(raw)
-            logger.info(f"Order created: {order.side.value} {order.amount} {order.symbol} @ {order.price}")
+            log_symbol = order.symbol or symbol
+            log_amount = order.amount or amount
+            log_price = order.price or price
+            price_text = f"@ {log_price}" if log_price else "@ market"
+            logger.info(f"Order created: {order.side.value} {log_amount} {log_symbol} {price_text}")
             structured_logger.audit(
                 action="order_created",
                 entity="order",
                 entity_id=order.id,
                 details={
-                    "symbol": order.symbol,
+                    "symbol": log_symbol,
                     "side": order.side.value,
                     "type": order.order_type.value,
-                    "amount": order.amount,
-                    "price": order.price,
+                    "amount": log_amount,
+                    "price": log_price or 0,
                     "exchange": self.exchange_id,
                 },
             )
@@ -353,10 +384,19 @@ class CcxtConnector(BaseExchange):
             raw_positions = self._exchange.fetch_positions(symbols)
             positions = []
             for p in raw_positions:
+                symbol = p.get("symbol", "")
+                contracts = float(p.get("contracts", 0) or 0)
+                contract_size = float(p.get("contractSize", 0) or 0)
+                if contract_size <= 0:
+                    try:
+                        market = self._exchange.market(symbol) if symbol else None
+                        contract_size = float(market.get("contractSize") or 1) if market else 1.0
+                    except Exception:
+                        contract_size = 1.0
                 positions.append(Position(
-                    symbol=p.get("symbol", ""),
+                    symbol=symbol,
                     side=p.get("side", ""),
-                    size=float(p.get("contracts", 0) or 0),
+                    size=contracts * contract_size,
                     entry_price=float(p.get("entryPrice", 0) or 0),
                     mark_price=float(p.get("markPrice", 0) or 0),
                     unrealized_pnl=float(p.get("unrealizedPnl", 0) or 0),
@@ -401,10 +441,46 @@ class ExchangeFactory:
     _created_at: Dict[str, float] = {}
     DEFAULT_TTL_SECONDS = 1800  # 30 minutes
 
+    @staticmethod
+    def create_public(exchange_id: str) -> CcxtConnector:
+        return CcxtConnector(exchange_id, public_only=True)
+
     @classmethod
     def create(cls, exchange_id: str, market_type: MarketType = MarketType.SPOT) -> CcxtConnector:
         key = f"{exchange_id}_{market_type.value}"
         return cls.get_or_create(key, exchange_id, market_type)
+
+    @classmethod
+    def create_from_config(cls, config_id: str) -> CcxtConnector:
+        """Create (or reuse) a connector for a saved exchange config.
+
+        Saved configs carry their own credentials and ``sandbox`` flag, so
+        this is the path used by automated trading against demo accounts.
+        """
+        from exchange.config_manager import get_exchange_config, market_type_from_config
+
+        cfg = get_exchange_config(config_id)
+        if not cfg:
+            raise ValueError(f"Exchange config '{config_id}' not found")
+
+        exchange_id = cfg.get("exchange_id") or cfg.get("id")
+        if not exchange_id:
+            raise ValueError(f"Exchange config '{config_id}' is missing exchange_id")
+
+        market_type = market_type_from_config(cfg)
+        key = f"config_{config_id}_{market_type.value}"
+        now = time.time()
+        if key in cls._instances:
+            if now - cls._created_at.get(key, 0) < cls.DEFAULT_TTL_SECONDS:
+                return cls._instances[key]
+            del cls._instances[key]
+            del cls._created_at[key]
+
+        cls._instances[key] = CcxtConnector(
+            exchange_id, market_type, exchange_config=cfg
+        )
+        cls._created_at[key] = now
+        return cls._instances[key]
 
     @classmethod
     def get_or_create(cls, key: str, exchange_id: str, market_type: MarketType) -> CcxtConnector:
@@ -421,6 +497,14 @@ class ExchangeFactory:
         cls._instances[key] = CcxtConnector(exchange_id, market_type)
         cls._created_at[key] = now
         return cls._instances[key]
+
+    @classmethod
+    def reset_config(cls, config_id: str) -> None:
+        """Remove cached connectors created from a saved exchange config."""
+        for key in list(cls._instances.keys()):
+            if key.startswith(f"config_{config_id}_"):
+                cls._instances.pop(key, None)
+                cls._created_at.pop(key, None)
 
     @classmethod
     def reset(cls):

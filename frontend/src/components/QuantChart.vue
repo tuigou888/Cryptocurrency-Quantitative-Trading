@@ -13,7 +13,7 @@ import {
   GraphicComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import type { EChartsOption, ECharts } from 'echarts'
+import type { EChartsOption } from 'echarts'
 import Icons from './Icons.vue'
 import type { ChartData } from './charts'
 import {
@@ -50,13 +50,14 @@ const props = withDefaults(defineProps<{
 })
 
 const displayTitle = computed(() => props.title || props.chartData?.title || '')
+const displaySubtitle = computed(() => props.chartData?.subtitle || '')
 
 const emit = defineEmits<{
   retry: []
 }>()
 
 const chartContainer = ref<HTMLElement | null>(null)
-let chartInstance: ECharts | null = null
+let chartInstance: ReturnType<typeof echarts.init> | null = null
 const hasError = ref(false)
 const isRendered = ref(false)
 let resizeObserver: ResizeObserver | null = null
@@ -78,7 +79,7 @@ function countTotalDataPoints(chartData: ChartData): number {
 }
 
 function transformToEChartsOption(chartData: ChartData): EChartsOption {
-  const ct = chartData.chart_type
+  const { chart_type: ct } = chartData
   const dataPointCount = countTotalDataPoints(chartData)
   const useLarge = dataPointCount > props.largeThreshold
 
@@ -111,8 +112,12 @@ function transformToEChartsOption(chartData: ChartData): EChartsOption {
     default:
       return {
         backgroundColor: 'transparent',
-        title: { text: chartData.title || '', left: 'center', textStyle: { color: '#e0e0f0' } },
-        graphic: { type: 'text', left: 'center', top: 'center', style: { text: `图表类型 ${ct} 暂未适配`, fill: '#8888aa' } },
+        graphic: {
+          type: 'text',
+          left: 'center',
+          top: 'center',
+          style: { text: `图表类型 ${ct} 暂未适配`, fill: '#7d8da3' },
+        },
       }
   }
 }
@@ -132,7 +137,7 @@ function renderChart() {
     }
 
     const option = transformToEChartsOption(props.chartData)
-    chartInstance.setOption(option, { notMerge: false })
+    chartInstance.setOption(option, { notMerge: true })
     isRendered.value = true
     hasError.value = false
   } catch (e) {
@@ -158,6 +163,8 @@ watch(() => props.chartData, () => {
   nextTick(() => renderChart())
 }, { deep: true })
 
+let themeObserver: MutationObserver | undefined
+
 onMounted(() => {
   nextTick(() => renderChart())
 
@@ -170,17 +177,17 @@ onMounted(() => {
 
   window.addEventListener('resize', handleResize)
 
-  // Re-render on theme change
-  const observer = new MutationObserver(() => {
+  themeObserver = new MutationObserver(() => {
     if (chartInstance && props.chartData) {
       nextTick(() => renderChart())
     }
   })
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
+  themeObserver?.disconnect()
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
@@ -191,8 +198,6 @@ onBeforeUnmount(() => {
   }
 })
 
-const chartKey = computed(() => props.chartData?.chart_type ?? '')
-
 const containerStyle = computed(() => ({
   width: '100%',
   height: props.height,
@@ -202,11 +207,15 @@ const containerStyle = computed(() => ({
 
 <template>
   <div class="quant-chart-wrapper">
-    <div v-if="displayTitle" class="chart-title">
-      <Icons name="activity" :size="16" />
-      <span>{{ displayTitle }}</span>
+    <div v-if="displayTitle || displaySubtitle" class="chart-header">
+      <div v-if="displayTitle" class="chart-title">
+        <span class="chart-title-mark"></span>
+        <span>{{ displayTitle }}</span>
+      </div>
+      <div v-if="displaySubtitle" class="chart-subtitle">{{ displaySubtitle }}</div>
     </div>
-    <div ref="chartContainer" :key="chartKey" :style="containerStyle">
+    <div :style="containerStyle">
+      <div ref="chartContainer" class="chart-surface"></div>
       <div v-if="!isRendered && !hasError && !loading" class="chart-placeholder">
         <span class="placeholder-text">请加载图表数据</span>
       </div>
@@ -226,8 +235,18 @@ const containerStyle = computed(() => ({
 <style scoped>
 .quant-chart-wrapper {
   width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+.chart-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
 }
 
 .chart-title {
@@ -236,34 +255,62 @@ const containerStyle = computed(() => ({
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-secondary, #8888aa);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 8px;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.chart-title-mark {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.chart-subtitle {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  text-align: right;
+}
+
+.chart-surface {
+  width: 100%;
+  height: 100%;
 }
 
 .chart-placeholder,
 .chart-loading,
 .chart-error {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-card);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
-  min-height: 250px;
-  gap: 12px;
-  color: var(--text-secondary, #8888aa);
+  gap: 10px;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  z-index: 2;
 }
 
 .chart-error {
-  color: var(--color-danger, #ff4757);
+  color: var(--color-danger);
+}
+
+.placeholder-text {
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 .loading-spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid var(--color-accent-subtle, rgba(245,158,11,0.2));
-  border-top-color: var(--color-accent, #f59e0b);
+  width: 30px;
+  height: 30px;
+  border: 2.5px solid var(--border-color);
+  border-top-color: var(--color-accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -274,19 +321,6 @@ const containerStyle = computed(() => ({
 
 .loading-text {
   font-size: 13px;
-  color: var(--text-muted, #8b949e);
-}
-
-.btn-sm {
-  padding: 6px 14px;
-  font-size: 12px;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.btn-primary {
-  background: var(--color-accent, #f59e0b);
-  color: var(--bg-primary, #0a0e17);
+  color: var(--text-muted);
 }
 </style>

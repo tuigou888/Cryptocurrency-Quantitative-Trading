@@ -3,7 +3,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from flask import Blueprint, jsonify, request
 
-from dashboard.common import run_backtest
+from dashboard.common import MarketDataUnavailable, run_backtest
 from dashboard.constants import (
     DARK_LAYOUT,
     DARK_MARGIN,
@@ -18,6 +18,8 @@ from dashboard.validators import (
     validate_int_param,
     validate_string_param,
 )
+from strategy.params import StrategyParamError, strategy_kwargs
+from strategy.registry import StrategyRegistry
 
 bp = Blueprint("backtest", __name__)
 
@@ -28,33 +30,33 @@ def handle_validation_error(error):
 
 
 def build_backtest_data(strategy_id, days, capital, commission, slippage, params):
-    kwargs = {}
-    if strategy_id == "ma_cross":
-        kwargs["fast_period"] = int(params.get("fast_period", 10))
-        kwargs["slow_period"] = int(params.get("slow_period", 30))
-    elif strategy_id == "rsi":
-        kwargs["period"] = int(params.get("period", 14))
-        kwargs["oversold"] = float(params.get("oversold", 30))
-        kwargs["overbought"] = float(params.get("overbought", 70))
-    elif strategy_id == "grid":
-        kwargs["grid_num"] = int(params.get("grid_num", 10))
-        kwargs["grid_range_pct"] = float(params.get("grid_range_pct", 0.05))
+    if strategy_id not in StrategyRegistry.list_ids():
+        raise ValidationError("strategy", f"未知策略: {strategy_id}", strategy_id)
 
-    result, df = run_backtest(strategy_id, days, capital, **kwargs)
+    try:
+        kwargs = strategy_kwargs(strategy_id, params)
+    except StrategyParamError as e:
+        raise ValidationError(e.field, str(e), getattr(e, "value", None))
+
+    result, df = run_backtest(
+        strategy_id, days, capital,
+        commission=commission, slippage=slippage, **kwargs
+    )
 
     eq_df = pd.DataFrame(result.equity_curve)
     fig_eq = go.Figure()
-    fig_eq.add_trace(
-        go.Scatter(
-            x=eq_df["timestamp"],
-            y=eq_df["equity"],
-            name="权益",
-            line=dict(color="#00d4aa", width=2),
-            fill="tozeroy",
-            fillcolor="rgba(0,212,170,0.08)",
+    if not eq_df.empty:
+        fig_eq.add_trace(
+            go.Scatter(
+                x=eq_df["timestamp"],
+                y=eq_df["equity"],
+                name="权益",
+                line=dict(color="#00d4aa", width=2),
+                fill="tozeroy",
+                fillcolor="rgba(0,212,170,0.08)",
+            )
         )
-    )
-    fig_eq.add_hline(y=capital, line_dash="dash", line_color="#ffa502")
+        fig_eq.add_hline(y=capital, line_dash="dash", line_color="#ffa502")
     fig_eq.update_layout(
         **DARK_LAYOUT,
         height=350,
@@ -118,6 +120,8 @@ def build_backtest_data(strategy_id, days, capital, commission, slippage, params
             margin=DARK_MARGIN,
             barmode="group",
         )
+    else:
+        fig_pnl.update_layout(**DARK_LAYOUT, height=350, margin=DARK_MARGIN)
 
     fig_dist = go.Figure()
     if trade_pnls:
@@ -137,6 +141,8 @@ def build_backtest_data(strategy_id, days, capital, commission, slippage, params
             yaxis_title="频次",
             margin=DARK_MARGIN,
         )
+    else:
+        fig_dist.update_layout(**DARK_LAYOUT, height=350, margin=DARK_MARGIN)
 
     trades_table = [trade_to_dict(t) for t in result.trades]
 
@@ -152,7 +158,12 @@ def build_backtest_data(strategy_id, days, capital, commission, slippage, params
 
 @bp.route("/api/backtest", methods=["POST"])
 def api_backtest():
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "请求体必须是 JSON 对象", "field": "body"}), 400
+
     strategy_id = validate_string_param(
         data.get("strategy"), "strategy", default="ma_cross"
     )
@@ -168,14 +179,24 @@ def api_backtest():
     slippage = validate_float_param(
         data.get("slippage"), "slippage", min_val=0.0, max_val=0.1, default=0.0005
     )
-    params = data.get("params", {})
-    return jsonify(
-        build_backtest_data(
-            strategy_id=strategy_id,
-            days=days,
-            capital=capital,
-            commission=commission,
-            slippage=slippage,
-            params=params,
+    params = data.get("params")
+    if params is None:
+        params = {}
+
+    try:
+        return jsonify(
+            build_backtest_data(
+                strategy_id=strategy_id,
+                days=days,
+                capital=capital,
+                commission=commission,
+                slippage=slippage,
+                params=params,
+            )
         )
-    )
+    except ValidationError:
+        raise
+    except MarketDataUnavailable as e:
+        raise e
+    except Exception as e:
+        return jsonify({"error": f"回测执行失败: {e}"}), 400

@@ -1,24 +1,26 @@
 import pandas as pd
 import plotly.graph_objects as go
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
 from backtest.engine import BacktestEngine
-from dashboard.common import generate_sample_data
 from strategy.registry import StrategyRegistry
 from config.constants import TradingConstants
-from dashboard.constants import DARK_LAYOUT, DARK_MARGIN, fig_to_json, color_pct
+from dashboard.constants import DARK_LAYOUT, DARK_MARGIN, fig_to_json, color_pct, finite_round
+from dashboard.validators import validate_float_param, validate_int_param
 
 bp = Blueprint("compare", __name__)
 
 
 def build_compare_data(days=60, capital=10000):
+    from dashboard.common import fetch_real_market_data
+
+    df = fetch_real_market_data(days)
     results = {}
     strategies = StrategyRegistry.list_all()
     for sid, info in strategies.items():
         strat = info["cls"]()
         strat.set_param("symbol", TradingConstants.DEFAULT_SYMBOL)
-        df = generate_sample_data(days)
-        engine = BacktestEngine(strat, df, initial_capital=capital)
+        engine = BacktestEngine(strat, df.copy(), initial_capital=capital)
         results[sid] = engine.run()
 
     compare = []
@@ -31,7 +33,7 @@ def build_compare_data(days=60, capital=10000):
                 "sharpe_ratio": round(r.sharpe_ratio, 2),
                 "max_drawdown_pct": round(r.max_drawdown_pct, 2),
                 "win_rate": round(r.win_rate, 1),
-                "profit_factor": round(r.profit_factor, 2),
+                "profit_factor": finite_round(r.profit_factor),
                 "total_trades": r.total_trades,
                 "winning_trades": r.winning_trades,
                 "losing_trades": r.losing_trades,
@@ -118,4 +120,8 @@ def build_compare_data(days=60, capital=10000):
 
 @bp.route("/api/compare")
 def api_compare():
-    return jsonify(build_compare_data())
+    days = validate_int_param(request.args.get("days"), "days", min_val=1, max_val=365, default=60)
+    capital = validate_float_param(
+        request.args.get("capital"), "capital", min_val=100.0, max_val=10000000.0, default=10000
+    )
+    return jsonify(build_compare_data(days, capital))

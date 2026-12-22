@@ -1,5 +1,4 @@
 import axios from 'axios'
-import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
 
 const apiClient = axios.create({
   baseURL: '/api/v1',
@@ -7,56 +6,47 @@ const apiClient = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
-// 请求拦截器 - 初始化重试计数器
-apiClient.interceptors.request.use(
-  (config) => {
-    (config as InternalAxiosRequestConfig & { __retryCount?: number }).__retryCount = 0
-    return config
-  },
-  (error) => Promise.reject(error),
-)
-
-// 响应拦截器 - 重试逻辑 (先注册，后执行)
-const MAX_RETRIES = 3
-const RETRY_DELAY_BASE = 1000 // ms
+// Retry a transient connection failure once, without re-running response interceptors.
+apiClient.interceptors.response.use(undefined, async (error: unknown) => {
+  if (!axios.isAxiosError(error)) throw error
+  const config = error.config
+  const status = error.response?.status
+  if (
+    !config || config.method !== 'get' || config.signal?.aborted || axios.isCancel(error) ||
+    error.code === 'ECONNABORTED' || (status && ![502, 504].includes(status))
+  ) throw error
+  await new Promise(resolve => setTimeout(resolve, 1000))
+  return axios.request(config)
+})
 
 apiClient.interceptors.response.use(
-  (response) => response,
-  async (error: AxiosError) => {
-    const config = error.config as InternalAxiosRequestConfig & { __retryCount?: number }
-    if (!config) return Promise.reject(error)
-
-    // Only retry GET/HEAD requests
-    if (config.method !== 'get' && config.method !== 'head') {
-      return Promise.reject(error)
+  response => {
+    const body = response.data
+    if (body?.code !== 0 || !body.data || typeof body.data !== 'object') {
+      throw new Error('图表数据格式异常，请检查后端响应。')
     }
-
-    // Only retry on 5xx or network errors (no response = network error)
-    const status = error.response?.status
-    if (status && (status < 500 || status >= 600)) {
-      return Promise.reject(error)
-    }
-
-    config.__retryCount = (config.__retryCount ?? 0) + 1
-    if (config.__retryCount > MAX_RETRIES) {
-      config.__retryCount = 0
-      return Promise.reject(error)
-    }
-
-    const delay = RETRY_DELAY_BASE * Math.pow(2, config.__retryCount - 1)
-    console.warn(`[ChartAPI] Request failed, retrying (${config.__retryCount}/${MAX_RETRIES})...`)
-    await new Promise(resolve => setTimeout(resolve, delay))
-
-    return apiClient(config)
+    return body
   },
-)
-
-// 响应拦截器 - 数据转换 (后注册，先执行)
-apiClient.interceptors.response.use(
-  (response) => response.data,
-  (error) => {
-    console.error('[ChartAPI] 响应错误:', error.response?.data || error.message)
-    return Promise.reject(error.response?.data || { error: error.message })
+  (error: unknown) => {
+    if (!axios.isAxiosError(error) || axios.isCancel(error)) throw error
+    const data = error.response?.data as { error?: unknown; message?: unknown; field?: unknown } | undefined
+    const message = data?.error
+    if (typeof message === 'string') {
+      const field = typeof data?.field === 'string' ? data.field : ''
+      const fieldLabels: Record<string, string> = {
+        days: '天数', capital: '资金', strategy: '策略', strategy_id: '策略',
+        commission: '手续费', slippage: '滑点', freq: '频率', time: '时间',
+        fast_period: '快线周期', slow_period: '慢线周期', period: '周期',
+        oversold: '超卖阈值', overbought: '超买阈值', grid_num: '网格数量',
+        grid_range_pct: '价格范围', signal_period: '信号周期', symbol: '交易对',
+        timeframe: 'K 线周期', downsample: '降采样点数',
+      }
+      const prefix = field && fieldLabels[field] ? `${fieldLabels[field]}：` : ''
+      throw new Error(prefix + message)
+    }
+    if (error.response) throw new Error(`图表服务返回 HTTP ${error.response.status}，请稍后重试。`)
+    if (error.code === 'ECONNABORTED') throw new Error('行情请求超时，请检查后端网络和代理配置。')
+    throw new Error('无法连接图表服务，请检查后端是否运行。')
   },
 )
 

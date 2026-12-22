@@ -54,14 +54,12 @@ class MACDStrategy(BaseStrategy, strategy_id="macd", display_name="MACD指标"):
             return Signal(signal_type=SignalType.BUY, symbol=symbol, price=price, reason="MACD Histogram Cross Bullish")
 
         if histogram_prev >= 0 and histogram < 0:
-            if self.state.position_size > 0:
-                return Signal(
-                    signal_type=SignalType.SELL,
-                    symbol=symbol,
-                    price=price,
-                    amount=self.state.position_size,
-                    reason="MACD Histogram Cross Bearish",
-                )
-            return self._default_hold_signal(symbol=symbol, price=price)
+            return Signal(
+                signal_type=SignalType.SELL,
+                symbol=symbol,
+                price=price,
+                amount=self.state.position_size or None,
+                reason="MACD Histogram Cross Bearish",
+            )
 
         return self._default_hold_signal(symbol=symbol, price=price)

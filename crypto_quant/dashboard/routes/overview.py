@@ -5,9 +5,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
 from plotly.subplots import make_subplots
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
 from dashboard.common import run_backtest
+from dashboard.validators import validate_float_param, validate_int_param
 from dashboard.constants import (
     DARK_LAYOUT,
     DARK_MARGIN,
@@ -31,8 +32,8 @@ def get_cached(key, builder, *args, **kwargs):
     return data
 
 
-def build_overview_data():
-    result, df = run_backtest("ma_cross", 60, 10000)
+def build_overview_data(days=60, capital=10000):
+    result, df = run_backtest("ma_cross", days, capital)
 
     eq_df = pd.DataFrame(result.equity_curve)
     fig_eq = go.Figure()
@@ -127,4 +128,10 @@ def build_overview_data():
 
 @bp.route("/api/overview")
 def api_overview():
-    return jsonify(get_cached("overview", build_overview_data))
+    days = validate_int_param(request.args.get("days"), "days", min_val=1, max_val=365, default=60)
+    capital = validate_float_param(
+        request.args.get("capital"), "capital", min_val=100.0, max_val=10000000.0, default=10000
+    )
+    if (days, capital) == (60, 10000):
+        return jsonify(get_cached("overview", build_overview_data))
+    return jsonify(build_overview_data(days, capital))

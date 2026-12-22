@@ -88,6 +88,29 @@ class Settings:
                 return default
         return value
 
+    def update_section(self, key: str, value) -> None:
+        """Replace a top-level configuration section in memory.
+
+        Only keys listed in ``to_dict()`` are allowed; callers are expected to
+        validate the value before calling this method.
+        """
+        if key not in self.to_dict():
+            raise KeyError(f"Unknown settings section: {key}")
+        if not isinstance(value, dict):
+            raise TypeError(f"Settings section '{key}' must be a dict")
+        import copy
+
+        def _merge(target: dict, incoming: dict) -> dict:
+            merged = copy.deepcopy(target)
+            for k, v in incoming.items():
+                if isinstance(v, dict) and isinstance(merged.get(k), dict):
+                    merged[k] = _merge(merged[k], v)
+                else:
+                    merged[k] = copy.deepcopy(v)
+            return merged
+
+        self._config[key] = _merge(self._config.get(key, {}), value)
+
     def to_dict(self):
         return {
             "exchanges": self.exchanges,

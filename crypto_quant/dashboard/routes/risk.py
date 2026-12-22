@@ -1,10 +1,11 @@
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
 from dashboard.common import run_backtest
 from dashboard.constants import DARK_LAYOUT, DARK_MARGIN, fig_to_json
+from dashboard.validators import validate_float_param, validate_int_param
 
 bp = Blueprint("risk", __name__)
 
@@ -170,4 +171,8 @@ def build_risk_data(days=60, capital=10000):
 
 @bp.route("/api/risk")
 def api_risk():
-    return jsonify(build_risk_data())
+    days = validate_int_param(request.args.get("days"), "days", min_val=1, max_val=365, default=60)
+    capital = validate_float_param(
+        request.args.get("capital"), "capital", min_val=100.0, max_val=10000000.0, default=10000
+    )
+    return jsonify(build_risk_data(days, capital))

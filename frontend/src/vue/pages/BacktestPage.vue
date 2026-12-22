@@ -1,40 +1,48 @@
 <template>
   <div class="page-container">
-    <h1 class="page-header">
-      <span class="page-header-icon">
-        <Icons name="chart-line" :size="20" />
-      </span>
-      回测分析
-    </h1>
+    <header class="page-header">
+      <div class="page-header-main">
+        <span class="page-header-icon">
+          <Icons name="chart-line" :size="21" />
+        </span>
+        <div>
+          <h1 class="page-title">回测分析</h1>
+          <p class="page-subtitle">配置策略参数，运行事件驱动回测并查看完整绩效</p>
+        </div>
+      </div>
+    </header>
 
     <div class="controls">
       <div class="control-group">
-        <label>策略</label>
-        <select v-model="strategy" @change="onStrategyChange">
+        <label for="backtest-strategy">策略</label>
+        <select id="backtest-strategy" v-model="strategy" @change="onStrategyChange">
           <option value="ma_cross">MA均线交叉</option>
           <option value="rsi">RSI超买超卖</option>
           <option value="grid">网格交易</option>
+          <option value="macd">MACD指标</option>
         </select>
       </div>
       <div class="control-group">
-        <label>天数</label>
-        <input type="number" v-model.number="days" min="7" max="365" />
+        <label for="backtest-days">天数</label>
+        <input id="backtest-days" type="number" v-model.number="days" min="7" max="365" />
       </div>
       <div class="control-group">
-        <label>资金</label>
-        <input type="number" v-model.number="capital" min="100" />
+        <label for="backtest-capital">资金 (USDT)</label>
+        <input id="backtest-capital" type="number" v-model.number="capital" min="100" />
       </div>
-      <button class="btn btn-primary" @click="loadBundle" :disabled="loading">
+      <button class="btn btn-primary run-btn" @click="loadBundle" :disabled="loading">
         <Icons v-if="loading" name="refresh-cw" :size="16" class="spin" />
         <Icons v-else name="zap" :size="16" />
         {{ loading ? '运行中...' : '运行回测' }}
       </button>
     </div>
 
-    <div class="params-row">
+    <div v-if="currentParams.length" class="params-row">
+      <span class="params-title">策略参数</span>
       <div v-for="p in currentParams" :key="p.key" class="param-item">
-        <label>{{ p.label }}</label>
+        <label :for="`param-${p.key}`">{{ p.label }}</label>
         <input
+          :id="`param-${p.key}`"
           :type="p.type"
           v-model.number="params[p.key]"
           :min="p.min"
@@ -50,62 +58,79 @@
           label="总收益率"
           :value="bundle.metrics?.total_return_pct"
           type="percent"
-          :delta="bundle.metrics?.total_return_pct"
+          :tone="signTone(bundle.metrics?.total_return_pct)"
         />
-        <MetricCard label="夏普比率" :value="bundle.metrics?.sharpe_ratio" />
-        <MetricCard label="最大回撤" :value="bundle.metrics?.max_drawdown_pct" type="percent" :positive="false" />
+        <MetricCard
+          label="夏普比率"
+          :value="bundle.metrics?.sharpe_ratio"
+          :tone="signTone(bundle.metrics?.sharpe_ratio)"
+        />
+        <MetricCard
+          label="最大回撤"
+          :value="bundle.metrics?.max_drawdown_pct"
+          type="percent"
+          tone="negative"
+        />
         <MetricCard label="胜率" :value="bundle.metrics?.win_rate" type="percent" />
-        <MetricCard label="盈利因子" :value="bundle.metrics?.profit_factor" />
+        <MetricCard
+          label="盈利因子"
+          :value="bundle.metrics?.profit_factor ?? '--'"
+          :tone="profitFactorTone"
+        />
       </div>
 
       <div class="charts-row">
-        <div class="chart-box">
-          <QuantChart :chartData="bundle.equity_curve" title="权益曲线" height="350px" :loading="loading" />
+        <div class="chart-box chart-full">
+          <QuantChart :chartData="bundle.equity_curve" title="权益曲线" height="380px" :loading="loading" />
         </div>
+      </div>
+
+      <div class="charts-row">
         <div class="chart-box">
           <QuantChart :chartData="bundle.drawdown" title="回撤曲线" height="350px" :loading="loading" />
         </div>
-      </div>
-
-      <div class="charts-row">
         <div class="chart-box">
           <QuantChart :chartData="bundle.pnl_distribution" title="盈亏分布" height="350px" :loading="loading" />
         </div>
+      </div>
+
+      <div class="charts-row">
         <div class="chart-box chart-full">
-          <QuantChart :chartData="bundle.monthly_heatmap" title="月度收益热力图" height="350px" :loading="loading" />
+          <QuantChart :chartData="bundle.monthly_heatmap" title="月度收益热力图" height="360px" :loading="loading" />
         </div>
       </div>
 
       <div v-if="bundle.trades && bundle.trades.length > 0" class="page-section">
         <h2 class="page-section-title">
-          <Icons name="bar-chart" :size="18" />
+          <Icons name="bar-chart" :size="17" />
           交易记录
+          <span class="badge badge-neutral">{{ bundle.trades.length }} 笔</span>
         </h2>
         <div class="table-wrapper">
-          <table class="data-table">
+          <table class="data-table trade-table">
             <thead>
               <tr>
                 <th>入场时间</th>
                 <th>出场时间</th>
-                <th>方向</th>
-                <th>入场价</th>
-                <th>出场价</th>
-                <th>盈亏</th>
+                <th class="center">方向</th>
+                <th class="num">入场价</th>
+                <th class="num">出场价</th>
+                <th class="num">盈亏</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="t in bundle.trades" :key="t.id">
-                <td>{{ t.entry_time }}</td>
-                <td>{{ t.exit_time }}</td>
-                <td :class="t.side === 'long' ? 'positive' : 'negative'">
+                <td class="time-cell">{{ t.entry_time }}</td>
+                <td class="time-cell">{{ t.exit_time }}</td>
+                <td class="center">
                   <span class="direction-badge" :class="t.side">
                     {{ t.side === 'long' ? '多' : '空' }}
                   </span>
                 </td>
-                <td class="font-mono">${{ formatNumber(t.entry_price) }}</td>
-                <td class="font-mono">${{ formatNumber(t.exit_price) }}</td>
-                <td :class="t.pnl >= 0 ? 'positive' : 'negative'" class="font-mono">
-                  ${{ t.pnl?.toFixed(2) }}
+                <td class="font-mono num">${{ formatNumber(t.entry_price) }}</td>
+                <td class="font-mono num">${{ formatNumber(t.exit_price) }}</td>
+                <td class="font-mono num" :class="t.pnl >= 0 ? 'positive' : 'negative'">
+                  {{ formatPnl(t.pnl) }}
                 </td>
               </tr>
             </tbody>
@@ -115,9 +140,9 @@
     </div>
 
     <div v-else-if="!loading" class="empty-state">
-      <Icons name="chart-line" :size="48" class="empty-state-icon" />
-      <div class="empty-state-title">开始回测</div>
-      <div class="empty-state-desc">选择策略参数并点击运行回测按钮</div>
+      <Icons name="chart-line" :size="26" class="empty-state-icon" />
+      <div class="empty-state-title">{{ loadError ? '回测失败' : '开始回测' }}</div>
+      <div class="empty-state-desc">{{ loadError || '选择策略参数并点击运行回测按钮' }}</div>
     </div>
   </div>
 </template>
@@ -133,7 +158,7 @@ import type { BundleResponse } from '@shared/types';
 const STRATEGY_PARAMS: Record<string, Array<{ key: string; label: string; type: string; min?: number; max?: number; step?: number }>> = {
   ma_cross: [
     { key: 'fast_period', label: '快速均线周期', type: 'number', min: 5, max: 50 },
-    { key: 'slow_period', label: '慢速均线', type: 'number', min: 20, max: 100 },
+    { key: 'slow_period', label: '慢速均线周期', type: 'number', min: 20, max: 100 },
   ],
   rsi: [
     { key: 'period', label: 'RSI周期', type: 'number', min: 7, max: 21 },
@@ -144,12 +169,18 @@ const STRATEGY_PARAMS: Record<string, Array<{ key: string; label: string; type: 
     { key: 'grid_num', label: '网格数量', type: 'number', min: 5, max: 20 },
     { key: 'grid_range_pct', label: '价格范围%', type: 'number', step: 0.01, min: 0.01, max: 0.2 },
   ],
+  macd: [
+    { key: 'fast_period', label: '快线周期', type: 'number', min: 2, max: 50 },
+    { key: 'slow_period', label: '慢线周期', type: 'number', min: 3, max: 100 },
+    { key: 'signal_period', label: '信号周期', type: 'number', min: 2, max: 50 },
+  ],
 };
 
 const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
   ma_cross: { fast_period: 10, slow_period: 30 },
   rsi: { period: 14, oversold: 30, overbought: 70 },
   grid: { grid_num: 10, grid_range_pct: 0.1 },
+  macd: { fast_period: 12, slow_period: 26, signal_period: 9 },
 };
 
 const strategy = ref('ma_cross');
@@ -158,6 +189,7 @@ const loading = ref(false);
 const bundle = ref<BundleResponse | null>(null);
 const days = ref(60);
 const capital = ref(10000);
+const loadError = ref('');
 const abortController = new AbortController();
 
 onUnmounted(() => {
@@ -166,16 +198,34 @@ onUnmounted(() => {
 
 const currentParams = computed(() => STRATEGY_PARAMS[strategy.value] || []);
 
+const profitFactorTone = computed<'positive' | 'negative' | 'default'>(() => {
+  const pf = bundle.value?.metrics?.profit_factor;
+  if (pf == null) return 'default';
+  return pf >= 1 ? 'positive' : 'negative';
+});
+
+function signTone(value: number | null | undefined): 'positive' | 'negative' | 'default' {
+  if (value == null) return 'default';
+  return value >= 0 ? 'positive' : 'negative';
+}
+
 function onStrategyChange() {
   params.value = { ...DEFAULT_PARAMS[strategy.value] };
 }
 
-function formatNumber(num: number): string {
-  return num?.toLocaleString() ?? '-';
+function formatNumber(num: number | null | undefined): string {
+  return num != null ? num.toLocaleString('en-US') : '--';
+}
+
+function formatPnl(pnl: number | null | undefined): string {
+  if (pnl == null) return '--';
+  const sign = pnl >= 0 ? '+' : '-';
+  return `${sign}$${Math.abs(pnl).toFixed(2)}`;
 }
 
 async function loadBundle() {
   loading.value = true;
+  loadError.value = '';
   try {
     const res = await chartApi.getBundle({
       strategy_id: strategy.value,
@@ -184,6 +234,7 @@ async function loadBundle() {
     }, abortController.signal);
     bundle.value = res.data as BundleResponse;
   } catch (e) {
+    loadError.value = e instanceof Error ? e.message : '加载失败，请稍后重试。';
     console.error('回测失败:', e);
     bundle.value = null;
   } finally {
@@ -193,65 +244,54 @@ async function loadBundle() {
 </script>
 
 <style scoped>
-.param-item label {
+.run-btn {
+  margin-left: auto;
+}
+
+.trade-table {
+  min-width: 720px;
+}
+
+.trade-table th.center,
+.trade-table td.center {
+  text-align: center;
+}
+
+.trade-table td.time-cell {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
-  color: var(--text-secondary);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.param-item input {
-  width: 80px;
-  padding: 7px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12.5px;
-  transition: all var(--transition-fast) var(--ease-default);
-}
-
-.param-item input:focus {
-  outline: none;
-  border-color: var(--color-success);
-  box-shadow: 0 0 0 2px var(--color-success-subtle);
+  color: var(--text-muted);
 }
 
 .direction-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px 10px;
-  border-radius: 4px;
+  min-width: 30px;
+  padding: 2px 9px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
 }
 
 .direction-badge.long {
   background: var(--color-success-subtle);
   color: var(--color-success);
-  border: 1px solid rgba(34, 197, 94, 0.2);
+  border: 1px solid rgba(63, 185, 80, 0.22);
 }
 
 .direction-badge.short {
   background: var(--color-danger-subtle);
   color: var(--color-danger);
-  border: 1px solid rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 81, 73, 0.22);
 }
 
-.spin {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.table-wrapper {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+@media (max-width: 860px) {
+  .run-btn {
+    margin-left: 0;
+  }
 }
 </style>

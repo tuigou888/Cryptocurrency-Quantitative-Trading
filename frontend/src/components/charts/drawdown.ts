@@ -1,8 +1,17 @@
 import type { EChartsOption } from 'echarts'
-import type { ChartData } from './baseConfig'
-import { baseOption, baseTooltip, baseGrid, baseXAxis, baseYAxis, getChartColors } from './baseConfig'
+import type { NumericChartData } from '@shared/types'
+import {
+  baseOption,
+  baseTooltip,
+  baseGrid,
+  baseXAxis,
+  baseYAxis,
+  getChartColors,
+  withAlpha,
+  zoomSlider,
+} from './baseConfig'
 
-export function transformDrawdown(chartData: ChartData, useLarge: boolean): EChartsOption {
+export function transformDrawdown(chartData: NumericChartData, useLarge: boolean): EChartsOption {
   const COLORS = getChartColors()
   const commonSeriesOpts: Record<string, unknown> = {}
   if (useLarge) {
@@ -13,16 +22,16 @@ export function transformDrawdown(chartData: ChartData, useLarge: boolean): ECha
   return {
     ...baseOption(chartData),
     tooltip: { ...baseTooltip(), trigger: 'axis' },
-    grid: baseGrid,
+    grid: { ...baseGrid, bottom: 60 },
     xAxis: baseXAxis(chartData),
     yAxis: {
       ...baseYAxis(),
       name: '回撤 (%)',
-      nameTextStyle: { color: COLORS.text },
+      nameTextStyle: { color: COLORS.textMuted, fontSize: 11 },
       max: 0,
-      axisLabel: { color: COLORS.textMuted, fontSize: 10.5, formatter: '{value}%' },
+      axisLabel: { color: COLORS.textMuted, fontSize: 10.5, margin: 8, formatter: '{value}%' },
     },
-    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 25 }],
+    dataZoom: [{ type: 'inside' }, zoomSlider()],
     series: [{
       name: chartData.series[0]?.name || '回撤',
       type: 'line',
@@ -30,7 +39,7 @@ export function transformDrawdown(chartData: ChartData, useLarge: boolean): ECha
       showSymbol: false,
       symbol: 'none',
       lineStyle: { color: COLORS.negative, width: 1.5 },
-      areaStyle: { color: 'rgba(248,81,73,0.15)' },
+      areaStyle: { color: withAlpha(COLORS.negative, 0.16) },
       ...commonSeriesOpts,
     }],
   }

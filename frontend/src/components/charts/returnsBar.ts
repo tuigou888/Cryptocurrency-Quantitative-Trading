@@ -1,8 +1,16 @@
 import type { EChartsOption } from 'echarts'
-import type { ChartData } from './baseConfig'
-import { baseOption, baseTooltip, baseGrid, baseXAxis, baseYAxis, getChartColors } from './baseConfig'
+import type { NumericChartData } from '@shared/types'
+import {
+  baseOption,
+  baseTooltip,
+  baseGrid,
+  baseXAxis,
+  baseYAxis,
+  getChartColors,
+  zoomSlider,
+} from './baseConfig'
 
-export function transformReturnsBar(chartData: ChartData, useLarge: boolean): EChartsOption {
+export function transformReturnsBar(chartData: NumericChartData, useLarge: boolean): EChartsOption {
   const COLORS = getChartColors()
   const commonSeriesOpts: Record<string, unknown> = {}
   if (useLarge) {
@@ -14,13 +22,16 @@ export function transformReturnsBar(chartData: ChartData, useLarge: boolean): EC
   const colors = s?._colors || (s?.data || []).map((v: number) => v >= 0 ? COLORS.positive : COLORS.negative)
   const barData = (s?.data || []).map((v: number, i: number) => ({
     value: v,
-    itemStyle: { color: colors[i] },
+    itemStyle: { color: colors[i], borderRadius: v >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3] },
   }))
+
+  const rotated = chartData.x_axis.data.length > 60
+  const hasZoom = chartData.x_axis.data.length > 30
 
   return {
     ...baseOption(chartData),
     tooltip: { ...baseTooltip(), trigger: 'axis' },
-    grid: baseGrid,
+    grid: { ...baseGrid, bottom: hasZoom ? (rotated ? 88 : 62) : rotated ? 52 : 34 },
     xAxis: {
       ...baseXAxis(chartData),
       type: 'category',
@@ -28,22 +39,23 @@ export function transformReturnsBar(chartData: ChartData, useLarge: boolean): EC
       axisLabel: {
         color: COLORS.textMuted,
         fontSize: 10,
-        rotate: chartData.x_axis.data.length > 60 ? 45 : 0,
+        margin: 10,
+        rotate: rotated ? 45 : 0,
+        hideOverlap: true,
       },
     },
     yAxis: {
       ...baseYAxis(),
       name: '收益率 (%)',
-      nameTextStyle: { color: COLORS.text },
-      axisLabel: { color: COLORS.textMuted, fontSize: 10.5, formatter: '{value}%' },
+      nameTextStyle: { color: COLORS.textMuted, fontSize: 11 },
+      axisLabel: { color: COLORS.textMuted, fontSize: 10.5, margin: 8, formatter: '{value}%' },
     },
-    dataZoom: chartData.x_axis.data.length > 30
-      ? [{ type: 'inside' }, { type: 'slider', bottom: 25 }]
-      : undefined,
+    dataZoom: hasZoom ? [{ type: 'inside' }, zoomSlider()] : undefined,
     series: [{
       name: chartData.series[0]?.name || '收益率',
       type: 'bar',
       data: barData,
+      barMaxWidth: 32,
       ...commonSeriesOpts,
     }],
   }

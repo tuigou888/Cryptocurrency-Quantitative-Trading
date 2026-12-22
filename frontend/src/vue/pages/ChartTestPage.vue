@@ -1,11 +1,16 @@
 <template>
   <div class="page-container">
-    <h1 class="page-header">
-      <span class="page-header-icon">
-        <Icons name="chart-line" :size="20" />
-      </span>
-      图表测试 - K线与月度收益
-    </h1>
+    <header class="page-header">
+      <div class="page-header-main">
+        <span class="page-header-icon">
+          <Icons name="chart-line" :size="21" />
+        </span>
+        <div>
+          <h1 class="page-title">图表测试</h1>
+          <p class="page-subtitle">K 线与月度收益图表渲染测试</p>
+        </div>
+      </div>
+    </header>
 
     <div class="controls">
       <button class="btn btn-primary" @click="startAutoUpdate" :disabled="isAutoUpdating">
@@ -21,25 +26,35 @@
         手动刷新
       </button>
       <div class="update-info">
-        <span class="update-count">已更新: {{ updateCount }} 次</span>
-        <span class="update-interval">间隔: {{ updateInterval }}ms</span>
-      </div>
-    </div>
-
-    <div class="charts-row">
-      <div class="chart-box">
-        <PlotlyChart :chart="klineChart" title="K线走势" style="height: 400px" />
-      </div>
-      <div class="chart-box">
-        <PlotlyChart :chart="monthlyChart" title="月度收益" style="height: 400px" />
+        <span class="update-chip">已更新: {{ updateCount }} 次</span>
+        <span class="update-chip">间隔: {{ updateInterval }}ms</span>
       </div>
     </div>
 
     <div class="metrics-row">
       <MetricCard label="当前价格" :value="currentPrice" type="currency" :delta="priceDelta" />
-      <MetricCard label="今日涨跌" :value="dailyReturn" type="percent" :delta="dailyReturn" />
-      <MetricCard label="本月收益" :value="monthlyReturn" type="percent" :delta="monthlyReturn" />
+      <MetricCard
+        label="今日涨跌"
+        :value="dailyReturn"
+        type="percent"
+        :tone="signTone(dailyReturn)"
+      />
+      <MetricCard
+        label="本月收益"
+        :value="monthlyReturn"
+        type="percent"
+        :tone="signTone(monthlyReturn)"
+      />
       <MetricCard label="夏普比率" :value="sharpeRatio" />
+    </div>
+
+    <div class="charts-row">
+      <div class="chart-box">
+        <PlotlyChart :chart="klineChart" title="K线走势" :style="chartStyle" />
+      </div>
+      <div class="chart-box">
+        <PlotlyChart :chart="monthlyChart" title="月度收益" :style="chartStyle" />
+      </div>
     </div>
   </div>
 </template>
@@ -67,22 +82,22 @@ const updateCount = ref(0);
 const updateInterval = 3000;
 let updateTimer: number | null = null;
 
-const DARK_LAYOUT = {
-  template: 'plotly_dark',
-  paper_bgcolor: 'rgba(0,0,0,0)',
-  plot_bgcolor: 'rgba(0,0,0,0)',
-  font: { color: '#d1d5db', family: 'Inter, JetBrains Mono, sans-serif', size: 11 },
-  margin: { l: 55, r: 18, t: 40, b: 42 },
-  hoverlabel: {
-    bgcolor: '#1f2937',
-    bordercolor: '#374151',
-    font: { color: '#f9fafb', size: 11.5, family: 'JetBrains Mono, monospace' },
-  },
-};
+const chartStyle = { width: '100%', height: '360px' };
+
+function cssVar(name: string, fallback: string): string {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
+}
+
+function signTone(value: number): 'positive' | 'negative' | 'default' {
+  if (value > 0) return 'positive';
+  if (value < 0) return 'negative';
+  return 'default';
+}
 
 function generateDates(startDate: string, days: number): string[] {
   const dates: string[] = [];
-  let current = new Date(startDate);
+  const current = new Date(startDate);
   for (let i = 0; i < days; i++) {
     dates.push(current.toISOString().split('T')[0]);
     current.setDate(current.getDate() + 1);
@@ -116,15 +131,18 @@ function generateKlineData(): PlotlyChartSpec {
     price = close;
   }
 
+  const positive = cssVar('--color-long', '#3fb950');
+  const negative = cssVar('--color-short', '#f85149');
+
   return {
     data: [
       {
         x: dates,
         close: closes,
-        decreasing: { line: { color: '#ef4444' } },
+        decreasing: { line: { color: negative } },
         high: highs,
-        increasing: { line: { color: '#22c55e' } },
-        line: { color: '#3b82f6', width: 1 },
+        increasing: { line: { color: positive } },
+        line: { color: positive, width: 1 },
         low: lows,
         open: opens,
         type: 'candlestick',
@@ -137,36 +155,25 @@ function generateKlineData(): PlotlyChartSpec {
         y: volumes,
         type: 'bar',
         name: '成交量',
-        marker: { color: 'rgba(59, 130, 246, 0.3)' },
+        marker: { color: cssVar('--color-chart-line', '#58a6ff') },
+        opacity: 0.35,
         xaxis: 'x',
         yaxis: 'y2',
       },
     ],
     layout: {
-      ...DARK_LAYOUT,
+      margin: { l: 58, r: 18, t: 16, b: 40 },
       xaxis: {
-        ...DARK_LAYOUT.xaxis,
         domain: [0, 1],
         rangeslider: { visible: false },
-        showgrid: true,
-        gridcolor: 'rgba(55, 65, 81, 0.35)',
-        gridwidth: 0.5,
-        tickfont: { size: 10.5, color: '#9ca3af' },
       },
       yaxis: {
-        ...DARK_LAYOUT.yaxis,
-        domain: [0.35, 1],
-        showgrid: true,
-        gridcolor: 'rgba(55, 65, 81, 0.35)',
-        gridwidth: 0.5,
-        tickfont: { size: 10.5, color: '#9ca3af' },
+        domain: [0.34, 1],
         tickprefix: '$',
       },
       yaxis2: {
-        ...DARK_LAYOUT.yaxis,
-        domain: [0, 0.25],
+        domain: [0, 0.24],
         showgrid: false,
-        tickfont: { size: 10.5, color: '#9ca3af' },
       },
       showlegend: true,
       legend: {
@@ -174,10 +181,6 @@ function generateKlineData(): PlotlyChartSpec {
         y: 0.99,
         xanchor: 'left',
         yanchor: 'top',
-        bgcolor: 'rgba(17, 24, 39, 0.9)',
-        bordercolor: 'rgba(55, 65, 81, 0.5)',
-        borderwidth: 1,
-        font: { size: 10.5, color: '#d1d5db' },
         orientation: 'h',
       },
     },
@@ -193,7 +196,10 @@ function generateMonthlyData(): PlotlyChartSpec {
     returns.push(parseFloat((Math.random() * 40 - 15).toFixed(2)));
   }
 
-  const colors = returns.map(r => r >= 0 ? '#22c55e' : '#ef4444');
+  const positive = cssVar('--color-long', '#3fb950');
+  const negative = cssVar('--color-short', '#f85149');
+  const colors = returns.map(r => r >= 0 ? positive : negative);
+  const textColor = cssVar('--text-secondary', '#b8c4d6');
 
   return {
     data: [
@@ -205,26 +211,18 @@ function generateMonthlyData(): PlotlyChartSpec {
         marker: { color: colors },
         text: returns.map(r => `${r.toFixed(1)}%`),
         textposition: 'outside',
-        textfont: { size: 11, color: '#d1d5db', family: 'JetBrains Mono, monospace' },
+        textfont: { size: 11, color: textColor, family: 'JetBrains Mono, monospace' },
         hovertemplate: '<b>%{x}</b><br>收益率: %{y:.2f}%<extra></extra>',
       },
     ],
     layout: {
-      ...DARK_LAYOUT,
+      margin: { l: 58, r: 18, t: 24, b: 40 },
       xaxis: {
-        ...DARK_LAYOUT.xaxis,
         showgrid: false,
-        tickfont: { size: 10.5, color: '#9ca3af' },
       },
       yaxis: {
-        ...DARK_LAYOUT.yaxis,
-        showgrid: true,
-        gridcolor: 'rgba(55, 65, 81, 0.35)',
-        gridwidth: 0.5,
-        tickfont: { size: 10.5, color: '#9ca3af' },
         ticksuffix: '%',
         zeroline: true,
-        zerolinecolor: 'rgba(55, 65, 81, 0.6)',
       },
       showlegend: false,
       bargap: 0.3,
@@ -281,10 +279,30 @@ onBeforeUnmount(() => {
 <style scoped>
 .update-info {
   display: flex;
-  gap: 16px;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
-  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.update-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color-subtle);
+  font-size: 11.5px;
   color: var(--text-muted);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 860px) {
+  .update-info {
+    margin-left: 0;
+  }
 }
 </style>

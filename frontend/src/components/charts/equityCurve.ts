@@ -1,8 +1,17 @@
-import type { EChartsOption } from 'echarts'
-import type { ChartData } from './baseConfig'
-import { baseOption, baseTooltip, baseGrid, baseXAxis, baseYAxis, getChartColors } from './baseConfig'
+import type { EChartsOption, LineSeriesOption } from 'echarts'
+import type { NumericChartData } from '@shared/types'
+import {
+  baseOption,
+  baseTooltip,
+  baseGrid,
+  baseXAxis,
+  baseYAxis,
+  getChartColors,
+  withAlpha,
+  zoomSlider,
+} from './baseConfig'
 
-export function transformEquityCurve(chartData: ChartData, useLarge: boolean): EChartsOption {
+export function transformEquityCurve(chartData: NumericChartData, useLarge: boolean): EChartsOption {
   const COLORS = getChartColors()
   const commonSeriesOpts: Record<string, unknown> = {}
   if (useLarge) {
@@ -10,7 +19,7 @@ export function transformEquityCurve(chartData: ChartData, useLarge: boolean): E
     commonSeriesOpts.sampling = 'lttb'
   }
 
-  const series = chartData.series.map((s, idx: number) => {
+  const series = chartData.series.map<LineSeriesOption>((s, idx: number) => {
     const isBench = s.name && s.name.includes('基准')
     return {
       name: s.name,
@@ -23,22 +32,23 @@ export function transformEquityCurve(chartData: ChartData, useLarge: boolean): E
         ? { color: COLORS.accent, type: 'dashed', width: 1.5 }
         : { color: COLORS.positive, width: 2 }),
       areaStyle: s.areaStyle
-        ? (idx === 0 ? { color: 'rgba(63,185,80,0.08)' } : undefined)
+        ? (idx === 0 ? { color: withAlpha(COLORS.positive, 0.1) } : undefined)
         : undefined,
       ...commonSeriesOpts,
     }
   })
 
-  const markLines: Record<string, unknown> = {}
   for (const ann of chartData.annotations || []) {
-    if (ann.type === 'initial_capital') {
-      markLines.yAxis = ann.y
-      markLines.lineStyle = { color: COLORS.accent, type: 'dashed' }
-      markLines.label = { formatter: `初始资金 $${(ann.y as number).toLocaleString()}` }
+    if (series[0] && ann.type === 'initial_capital' && typeof ann.y === 'number') {
+      series[0].markLine = {
+        silent: true,
+        data: [{
+          yAxis: ann.y,
+          lineStyle: { color: COLORS.accent, type: 'dashed' },
+          label: { formatter: `初始资金 $${ann.y.toLocaleString()}`, color: COLORS.textMuted },
+        }],
+      }
     }
-  }
-  if (markLines.yAxis !== undefined) {
-    series[0].markLine = { silent: true, data: [markLines] }
   }
 
   return {
@@ -47,12 +57,15 @@ export function transformEquityCurve(chartData: ChartData, useLarge: boolean): E
     legend: {
       data: chartData.series.map((s) => s.name),
       bottom: 0,
+      icon: 'roundRect',
+      itemWidth: 12,
+      itemHeight: 3,
       textStyle: { color: COLORS.text, fontSize: 11 },
     },
-    grid: baseGrid,
+    grid: { ...baseGrid, bottom: 68 },
     xAxis: baseXAxis(chartData),
-    yAxis: { ...baseYAxis(), name: '权益 (USDT)', nameTextStyle: { color: COLORS.text } },
-    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 25 }],
+    yAxis: { ...baseYAxis(), name: '权益 (USDT)', nameTextStyle: { color: COLORS.textMuted, fontSize: 11 } },
+    dataZoom: [{ type: 'inside' }, zoomSlider()],
     series,
   }
 }

@@ -5,13 +5,20 @@ from flask import Blueprint, jsonify, request
 from config.settings import settings
 from dashboard.common import run_backtest
 from dashboard.constants import DARK_LAYOUT, DARK_MARGIN, fig_to_json
+from dashboard.validators import ValidationError, validate_string_param
+from strategy.registry import StrategyRegistry
 
 bp = Blueprint("live", __name__)
 
 
 @bp.route("/api/live")
 def api_live():
-    strategy_id = request.args.get("strategy", "ma_cross")
+    strategy_id = validate_string_param(
+        request.args.get("strategy"),
+        "strategy",
+        allowed_values=StrategyRegistry.list_ids(),
+        default="ma_cross",
+    )
     result, df = run_backtest(strategy_id, 7, 10000)
 
     sample = df.iloc[::2]

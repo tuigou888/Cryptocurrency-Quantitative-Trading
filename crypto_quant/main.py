@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config.settings import settings
 from exchange.base import MarketType
 from exchange.ccxt_connector import ExchangeFactory
+from exchange.config_manager import get_exchange_config, market_type_from_config
+from exchange.factory import normalize_symbol
 from strategy.registry import StrategyRegistry
 from strategy.ma_cross import MACrossStrategy  # noqa: F401 - triggers auto-registration
 from strategy.rsi import RSIStrategy  # noqa: F401
@@ -124,9 +126,21 @@ def fetch(exchange: str, symbol: str, timeframe: str, limit: int, market_type: s
 @click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--capital", "-c", default=10000, type=float, help="初始资金")
+@click.option("--config-id", default="", help="已保存的交易所配置ID（如模拟盘）")
 @click.option("--param", "-p", multiple=True, help="策略参数 (key=value)")
-def backtest(strategy: str, exchange: str, symbol: str, timeframe: str, capital: float, param: tuple[str, ...]) -> None:
+def backtest(strategy: str, exchange: str, symbol: str, timeframe: str, capital: float,
+             config_id: str, param: tuple[str, ...]) -> None:
     """运行策略回测"""
+    mt = MarketType.SPOT
+    if config_id:
+        cfg = get_exchange_config(config_id)
+        if not cfg:
+            console.print(f"[red]Exchange config '{config_id}' not found[/red]")
+            return
+        exchange = cfg.get("exchange_id") or exchange
+        mt = market_type_from_config(cfg)
+        symbol = normalize_symbol(symbol, mt)
+
     params = parse_params(param)
     params["symbol"] = symbol
 
@@ -138,15 +152,21 @@ def backtest(strategy: str, exchange: str, symbol: str, timeframe: str, capital:
                         f"Symbol: {symbol}\n"
                         f"Timeframe: {timeframe}\n"
                         f"Capital: ${capital:,.2f}\n"
+                        f"Config: {config_id or exchange}\n"
                         f"Params: {params}"))
 
     try:
         dm = DataManager()
-        df = dm.get_historical_data(exchange, symbol, timeframe)
+        df = dm.get_historical_data(
+            exchange, symbol, timeframe, market_type=mt, config_id=config_id or None
+        )
 
         if df.empty:
             console.print("[yellow]No data available. Fetching from exchange...[/yellow]")
-            df = dm.fetch_and_store(exchange, symbol, timeframe, limit=500)
+            df = dm.fetch_and_store(
+                exchange, symbol, timeframe, limit=500, market_type=mt,
+                config_id=config_id or None,
+            )
 
         if df.empty:
             console.print("[red]No data available for backtesting[/red]")
@@ -168,16 +188,33 @@ def backtest(strategy: str, exchange: str, symbol: str, timeframe: str, capital:
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
 @click.option("--dry-run/--live", default=True, help="模拟盘/实盘")
+@click.option("--config-id", default="", help="已保存的交易所配置ID（如 OKX 模拟盘）")
 @click.option("--param", "-p", multiple=True, help="策略参数 (key=value)")
-def trade(strategy: str, exchange: str, symbol: str, timeframe: str, market_type: str, dry_run: bool, param: tuple[str, ...]) -> None:
+def trade(strategy: str, exchange: str, symbol: str, timeframe: str, market_type: str,
+          dry_run: bool, config_id: str, param: tuple[str, ...]) -> None:
     """启动自动交易"""
     params = parse_params(param)
     mt = MarketType.SPOT if market_type == "spot" else MarketType.SWAP
+    is_sandbox = False
+
+    if config_id:
+        cfg = get_exchange_config(config_id)
+        if not cfg:
+            console.print(f"[red]Exchange config '{config_id}' not found[/red]")
+            return
+        exchange = cfg.get("exchange_id") or exchange
+        mt = market_type_from_config(cfg)
+        is_sandbox = cfg.get("sandbox") is True
+        symbol = normalize_symbol(symbol, mt)
+        market_type = "swap" if mt == MarketType.SWAP else "spot"
 
     strategy_cls = StrategyRegistry.get(strategy)
     strat = strategy_cls(**params)
 
-    mode = "DRY RUN (模拟盘)" if dry_run else "LIVE (实盘)"
+    if is_sandbox:
+        mode = "SANDBOX (模拟盘, 真实下单)" if not dry_run else "DRY RUN (模拟盘行情, 模拟成交)"
+    else:
+        mode = "DRY RUN (模拟盘)" if dry_run else "LIVE (实盘)"
     console.print(Panel(
         f"[bold]Trading Engine[/bold]\n"
         f"Strategy: {strat.name}\n"
@@ -185,11 +222,12 @@ def trade(strategy: str, exchange: str, symbol: str, timeframe: str, market_type
         f"Symbol: {symbol}\n"
         f"Timeframe: {timeframe}\n"
         f"Market: {market_type}\n"
+        f"Config: {config_id or '-'}\n"
         f"Mode: {mode}",
-        style="green" if dry_run else "red",
+        style="green" if (dry_run or is_sandbox) else "red",
     ))
 
-    if not dry_run:
+    if not dry_run and not is_sandbox:
         console.print("[bold red]⚠️  实盘模式！请确保你已正确配置API密钥和风控参数！[/bold red]")
         if not click.confirm("确认启动实盘交易？"):
             return
@@ -201,6 +239,7 @@ def trade(strategy: str, exchange: str, symbol: str, timeframe: str, market_type
         timeframe=timeframe,
         market_type=mt,
         dry_run=dry_run,
+        config_id=config_id or None,
     )
 
     try:
@@ -217,19 +256,32 @@ def trade(strategy: str, exchange: str, symbol: str, timeframe: str, market_type
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
 @click.option("--dry-run/--live", default=True)
+@click.option("--config-id", default="", help="已保存的交易所配置ID（如 OKX 模拟盘）")
 @click.option("--param", "-p", multiple=True, help="策略参数 (key=value)")
-def signal(strategy: str, exchange: str, symbol: str, timeframe: str, market_type: str, dry_run: bool, param: tuple[str, ...]) -> None:
+def signal(strategy: str, exchange: str, symbol: str, timeframe: str, market_type: str,
+           dry_run: bool, config_id: str, param: tuple[str, ...]) -> None:
     """获取当前策略信号（单次执行）"""
     params = parse_params(param)
-    params["symbol"] = symbol
     mt = MarketType.SPOT if market_type == "spot" else MarketType.SWAP
+    if config_id:
+        cfg = get_exchange_config(config_id)
+        if not cfg:
+            console.print(f"[red]Exchange config '{config_id}' not found[/red]")
+            return
+        exchange = cfg.get("exchange_id") or exchange
+        mt = market_type_from_config(cfg)
+        symbol = normalize_symbol(symbol, mt)
+    params["symbol"] = symbol
 
     strategy_cls = StrategyRegistry.get(strategy)
     strat = strategy_cls(**params)
 
     try:
         dm = DataManager()
-        df = dm.get_latest_candles(exchange, symbol, timeframe, limit=200, market_type=mt)
+        df = dm.get_latest_candles(
+            exchange, symbol, timeframe, limit=200, market_type=mt,
+            config_id=config_id or None,
+        )
 
         if df.empty:
             console.print("[red]No data available[/red]")
@@ -273,6 +325,22 @@ def status() -> None:
     table.add_row("Notification", "Enabled" if settings.notification.get("enabled") else "Disabled")
 
     console.print(table)
+
+    from exchange.config_manager import list_exchange_configs
+    configs = list_exchange_configs()
+    if configs:
+        cfg_table = Table(title="Saved Exchange Configs (--config-id)")
+        cfg_table.add_column("Config ID", style="cyan")
+        cfg_table.add_column("Name")
+        cfg_table.add_column("Exchange")
+        cfg_table.add_column("Sandbox")
+        cfg_table.add_column("Market")
+        for c in configs:
+            cfg_table.add_row(
+                c["id"], c.get("name", ""), c.get("exchange_id", ""),
+                "yes" if c.get("sandbox") else "no", c.get("market_type", ""),
+            )
+        console.print(cfg_table)
 
 
 if __name__ == "__main__":

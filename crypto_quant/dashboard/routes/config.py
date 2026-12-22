@@ -1,4 +1,5 @@
 import re
+import math
 from flask import Blueprint, jsonify, request
 
 from dashboard.auth import require_auth
@@ -33,6 +34,8 @@ def _validate_value_type(value) -> tuple[bool, str]:
     if isinstance(value, bool):
         return True, ""
     if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            return False, "数字必须为有限值"
         return True, ""
     if isinstance(value, str):
         return True, ""
@@ -76,35 +79,47 @@ def redact_sensitive_fields(data: dict) -> dict:
 @bp.route("/api/config", methods=["GET", "POST"])
 @require_auth
 def api_config():
+    if request.method == "GET":
+        cfg = settings.to_dict() if hasattr(settings, "to_dict") else {}
+        return jsonify(redact_sensitive_fields(cfg))
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "errors": ["请求体必须是 JSON 对象"]}), 400
+
+    errors = []
+    updates = {}
+    for k, v in data.items():
+        # Check if key is in whitelist
+        if k not in ALLOWED_CONFIG_KEYS:
+            errors.append(f"不允许的配置键: '{k}'")
+            continue
+
+        # Reject sensitive keys
+        if _is_sensitive_key(k):
+            errors.append(f"拒绝敏感键: '{k}'")
+            continue
+
+        if not isinstance(v, dict):
+            errors.append(f"键 '{k}' 值无效: 配置段必须是对象")
+            continue
+
+        # Validate value types
+        valid, msg = _validate_value_type(v)
+        if not valid:
+            errors.append(f"键 '{k}' 值无效: {msg}")
+            continue
+
+        updates[k] = v
+
+    if errors:
+        return jsonify({"success": False, "errors": errors}), 400
+
+    try:
+        for k, v in updates.items():
+            settings.update_section(k, v)
+    except Exception as e:
+        return jsonify({"success": False, "errors": [f"配置更新失败: {e}"]}), 400
+
     cfg = settings.to_dict() if hasattr(settings, "to_dict") else {}
-    if request.method == "POST":
-        data = request.json or {}
-        errors = []
-
-        for k, v in data.items():
-            # Check if key is in whitelist
-            if k not in ALLOWED_CONFIG_KEYS:
-                errors.append(f"不允许的配置键: '{k}'")
-                continue
-
-            # Reject sensitive keys
-            if _is_sensitive_key(k):
-                errors.append(f"拒绝敏感键: '{k}'")
-                continue
-
-            # Validate value types
-            valid, msg = _validate_value_type(v)
-            if not valid:
-                errors.append(f"键 '{k}' 值无效: {msg}")
-                continue
-
-            # Apply the setting
-            if hasattr(settings, k):
-                setattr(settings, k, v)
-
-        if errors:
-            return jsonify({"success": False, "errors": errors}), 400
-
-        return jsonify({"success": True, "config": redact_sensitive_fields(cfg)})
-
-    return jsonify(redact_sensitive_fields(cfg))
+    return jsonify({"success": True, "config": redact_sensitive_fields(cfg)})

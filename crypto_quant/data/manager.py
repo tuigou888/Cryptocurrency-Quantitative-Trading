@@ -34,10 +34,18 @@ class DataManager:
             logger.warning(f"DataManager health check failed: {e}")
             return False
 
+    @staticmethod
+    def _create_connector(exchange_id: str, market_type: MarketType,
+                          config_id: Optional[str] = None):
+        if config_id:
+            return ExchangeFactory.create_from_config(config_id)
+        return ExchangeFactory.create(exchange_id, market_type)
+
     def fetch_and_store(self, exchange_id: str, symbol: str, timeframe: str = "1h",
-                        limit: int = 500, market_type: MarketType = MarketType.SPOT) -> pd.DataFrame:
+                        limit: int = 500, market_type: MarketType = MarketType.SPOT,
+                        config_id: Optional[str] = None) -> pd.DataFrame:
         try:
-            connector = ExchangeFactory.create(exchange_id, market_type)
+            connector = self._create_connector(exchange_id, market_type, config_id)
             candles = connector.get_ohlcv(symbol, timeframe, limit)
 
             if candles:
@@ -64,13 +72,17 @@ class DataManager:
 
     def get_historical_data(self, exchange_id: str, symbol: str, timeframe: str = "1h",
                             start: Optional[datetime] = None, end: Optional[datetime] = None,
-                            market_type: MarketType = MarketType.SPOT) -> pd.DataFrame:
+                            market_type: MarketType = MarketType.SPOT,
+                            config_id: Optional[str] = None) -> pd.DataFrame:
         try:
             df = self.storage.load_ohlcv(exchange_id, symbol, timeframe, start, end)
 
             if df.empty:
                 logger.info(f"No cached data found, fetching from exchange...")
-                df = self.fetch_and_store(exchange_id, symbol, timeframe, market_type=market_type)
+                df = self.fetch_and_store(
+                    exchange_id, symbol, timeframe, market_type=market_type,
+                    config_id=config_id,
+                )
 
             self._last_error = None
             return df
@@ -91,9 +103,10 @@ class DataManager:
             return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
 
     def get_latest_candles(self, exchange_id: str, symbol: str, timeframe: str = "1h",
-                           limit: int = 100, market_type: MarketType = MarketType.SPOT) -> pd.DataFrame:
+                           limit: int = 100, market_type: MarketType = MarketType.SPOT,
+                           config_id: Optional[str] = None) -> pd.DataFrame:
         try:
-            connector = ExchangeFactory.create(exchange_id, market_type)
+            connector = self._create_connector(exchange_id, market_type, config_id)
             candles = connector.get_ohlcv(symbol, timeframe, limit)
             self._last_error = None
             return self._candles_to_dataframe(candles)

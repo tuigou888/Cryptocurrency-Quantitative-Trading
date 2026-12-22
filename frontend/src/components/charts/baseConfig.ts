@@ -1,26 +1,7 @@
 import type { EChartsOption } from 'echarts'
 
-export interface ChartData {
-  chart_type: string
-  title: string
-  subtitle: string
-  x_axis: { type: string; data: unknown[] }
-  series: {
-    name: string
-    type?: string
-    data: unknown[]
-    smooth?: boolean
-    lineStyle?: Record<string, unknown>
-    areaStyle?: Record<string, unknown>
-    xAxisData?: unknown[]
-    yAxisData?: unknown[]
-    _colors?: string[]
-    itemStyle?: Record<string, unknown>
-    label?: Record<string, unknown>
-    markLine?: Record<string, unknown>
-  }[]
-  annotations: { type: string; [key: string]: unknown }[]
-}
+import type { ChartData } from '@shared/types'
+export type { ChartData } from '@shared/types'
 
 /**
  * Read a CSS variable value from the document.
@@ -40,18 +21,42 @@ export function getChartColors() {
   return {
     positive: cssVar('--color-long', '#3fb950'),
     negative: cssVar('--color-short', '#f85149'),
-    accent: cssVar('--color-accent', '#f59e0b'),
+    accent: cssVar('--color-accent', '#f5a623'),
     blue: cssVar('--color-chart-line', '#58a6ff'),
-    text: cssVar('--text-secondary', '#c9d1d9'),
-    textMuted: cssVar('--text-muted', '#8b949e'),
-    grid: cssVar('--border-color-subtle', 'rgba(48,54,61,0.5)'),
-    tooltipBg: cssVar('--bg-elevated', 'rgba(28,35,51,0.95)'),
-    tooltipBorder: cssVar('--border-color-light', '#30363d'),
-    tooltipText: cssVar('--text-primary', '#f0f6fc'),
-    titleText: cssVar('--text-primary', '#f0f6fc'),
-    subtitleText: cssVar('--text-muted', '#8b949e'),
-    cardBg: cssVar('--bg-card', '#161b22'),
+    text: cssVar('--text-secondary', '#b8c4d6'),
+    textPrimary: cssVar('--text-primary', '#edf2f9'),
+    textMuted: cssVar('--text-muted', '#7d8da3'),
+    grid: cssVar('--border-color-subtle', 'rgba(43,60,82,0.55)'),
+    tooltipBg: cssVar('--bg-elevated', '#162131'),
+    tooltipBorder: cssVar('--border-color-light', '#2b3c52'),
+    tooltipText: cssVar('--text-primary', '#edf2f9'),
+    titleText: cssVar('--text-primary', '#edf2f9'),
+    subtitleText: cssVar('--text-muted', '#7d8da3'),
+    cardBg: cssVar('--bg-card', '#101823'),
   } as const
+}
+
+/** Convert a hex color to rgba with the given opacity. */
+export function withAlpha(color: string, alpha: number): string {
+  const raw = color.trim()
+  if (raw.startsWith('#')) {
+    let hex = raw.slice(1)
+    if (hex.length === 3) {
+      hex = hex
+        .split('')
+        .map((c) => c + c)
+        .join('')
+    }
+    if (hex.length === 6) {
+      const r = parseInt(hex.slice(0, 2), 16)
+      const g = parseInt(hex.slice(2, 4), 16)
+      const b = parseInt(hex.slice(4, 6), 16)
+      if ([r, g, b].every((n) => Number.isFinite(n))) {
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`
+      }
+    }
+  }
+  return raw
 }
 
 /**
@@ -75,8 +80,12 @@ export function baseTooltip(): Record<string, unknown> {
   const c = getChartColors()
   return {
     trigger: 'axis',
+    confine: true,
     backgroundColor: c.tooltipBg,
     borderColor: c.tooltipBorder,
+    borderWidth: 1,
+    padding: [8, 10],
+    extraCssText: 'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32); border-radius: 8px;',
     textStyle: { color: c.tooltipText, fontSize: 12 },
     axisPointer: {
       type: 'cross',
@@ -95,8 +104,8 @@ export function baseXAxis(chartData: ChartData): Record<string, unknown> {
     type: chartData.x_axis.type === 'datetime' ? 'time' : 'category',
     data: chartData.x_axis.data,
     axisLine: { lineStyle: { color: c.grid } },
-    axisTick: { lineStyle: { color: c.grid } },
-    axisLabel: { color: c.textMuted, fontSize: 10.5 },
+    axisTick: { show: false },
+    axisLabel: { color: c.textMuted, fontSize: 10.5, margin: 10, hideOverlap: true },
     splitLine: { show: false },
   }
 }
@@ -107,22 +116,48 @@ export function baseYAxis(extra: Record<string, unknown> = {}): Record<string, u
     type: 'value',
     axisLine: { show: false },
     axisTick: { show: false },
-    axisLabel: { color: c.textMuted, fontSize: 10.5 },
+    axisLabel: { color: c.textMuted, fontSize: 10.5, margin: 8 },
     splitLine: { lineStyle: { color: c.grid, type: 'dashed' } },
     ...extra,
   }
 }
 
 export const baseGrid = {
-  left: 65,
-  right: 25,
-  top: 60,
-  bottom: 50,
+  left: 62,
+  right: 24,
+  top: 34,
+  bottom: 34,
 } as const
 
-export function baseOption(chartData: ChartData): EChartsOption {
+/** Shared styled dataZoom slider (leaves room for legend at the bottom). */
+export function zoomSlider(): Record<string, unknown> {
+  const c = getChartColors()
+  return {
+    type: 'slider',
+    height: 16,
+    bottom: 24,
+    borderColor: 'transparent',
+    backgroundColor: withAlpha(c.grid, 0.35),
+    fillerColor: withAlpha(c.accent, 0.16),
+    handleStyle: { color: c.accent, borderColor: c.accent },
+    moveHandleStyle: { color: c.accent, opacity: 0.6 },
+    dataBackground: {
+      lineStyle: { color: c.grid },
+      areaStyle: { color: withAlpha(c.grid, 0.35) },
+    },
+    selectedDataBackground: {
+      lineStyle: { color: c.accent },
+      areaStyle: { color: withAlpha(c.accent, 0.12) },
+    },
+    textStyle: { color: c.textMuted, fontSize: 10 },
+    brushSelect: false,
+  }
+}
+
+export function baseOption(_chartData: ChartData): EChartsOption {
   return {
     backgroundColor: 'transparent',
-    title: baseTitle(chartData),
+    animationDuration: 350,
+    animationEasing: 'cubicOut',
   }
 }

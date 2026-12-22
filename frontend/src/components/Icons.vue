@@ -86,6 +86,9 @@
   <svg v-else-if="name === 'menu'" :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>
   </svg>
+  <svg v-else-if="name === 'chevron-left'" :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m15 18-6-6 6-6"/>
+  </svg>
   <svg v-else-if="name === 'chevron-right'" :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="m9 18 6-6-6-6"/>
   </svg>
@@ -146,7 +149,7 @@ export type IconName =
   | 'bar-chart' | 'pie-chart' | 'arrow-up' | 'arrow-down' | 'minus'
   | 'plus' | 'check' | 'x' | 'alert-triangle' | 'info'
   | 'search' | 'filter' | 'download' | 'upload' | 'trash'
-  | 'edit' | 'eye' | 'eye-off' | 'menu' | 'chevron-right'
+  | 'edit' | 'eye' | 'eye-off' | 'menu' | 'chevron-left' | 'chevron-right'
   | 'chevron-down' | 'wallet' | 'clock' | 'calendar' | 'log-out'
   | 'zap' | 'cpu' | 'layers' | 'sliders' | 'list'
   | 'bell' | 'user' | 'dollar-sign' | 'sun' | 'moon' | 'palette';

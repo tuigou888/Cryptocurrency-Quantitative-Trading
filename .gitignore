@@ -78,3 +78,13 @@ frontend/node_modules/
 *.tmp
 *.bak
 *.swp
+*.tsbuildinfo
+
+# Local secrets and runtime state (never commit)
+crypto_quant/.jwt_secret
+crypto_quant/.encryption_key
+crypto_quant/data/exchange_configs.json
+crypto_quant/data/trading.db
+crypto_quant/data/engine_state.json
+crypto_quant/logs/
+logs/

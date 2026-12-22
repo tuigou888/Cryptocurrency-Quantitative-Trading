@@ -12,7 +12,7 @@ from dashboard.chart_service import (
     build_risk_charts,
     _lttb_downsample,
 )
-from dashboard.common import run_backtest, fetch_real_market_data, generate_sample_data
+from dashboard.common import MarketDataUnavailable, run_backtest, fetch_real_market_data
 from dashboard.cache import chart_cache, backtest_cache
 from dashboard.validators import (
     ValidationError,
@@ -20,11 +20,15 @@ from dashboard.validators import (
     validate_float_param,
     validate_string_param,
 )
+from strategy.registry import StrategyRegistry
 from config.constants import TradingConstants
+from dashboard.constants import finite_round
 
 logger = logging.getLogger(__name__)
 
 chart_bp = Blueprint("chart_v1", __name__, url_prefix="/api/v1/charts")
+
+VALID_RETURN_FREQS = ("daily", "weekly", "monthly")
 
 
 @chart_bp.errorhandler(ValidationError)
@@ -32,24 +36,53 @@ def handle_validation_error(error):
     return jsonify({"code": 400, "error": error.message, "field": error.field}), 400
 
 
-@chart_bp.route("/equity_curve")
-def api_equity_curve():
-    strategy_id = request.args.get("strategy_id", "ma_cross")
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
-    downsample = int(request.args.get("downsample", 0))
+def _strategy_param(default="ma_cross"):
+    strategy_id = validate_string_param(
+        request.args.get("strategy_id"),
+        "strategy_id",
+        allowed_values=StrategyRegistry.list_ids(),
+        default=default,
+    )
+    return strategy_id
 
-    # Check backtest result cache first
+
+def _days_param():
+    return validate_int_param(request.args.get("days"), "days", min_val=1, max_val=365, default=60)
+
+
+def _capital_param():
+    return validate_float_param(
+        request.args.get("capital"), "capital", min_val=100.0, max_val=10000000.0, default=10000
+    )
+
+
+def _downsample_param():
+    return validate_int_param(
+        request.args.get("downsample"), "downsample", min_val=0, max_val=10000, default=0
+    )
+
+
+def _get_backtest_result(strategy_id, days, capital):
     result = backtest_cache.get(strategy_id, days, capital)
     if result is None:
         result, _ = run_backtest(strategy_id, days, capital)
         backtest_cache.set(strategy_id, days, capital, result)
+    return result
+
+
+@chart_bp.route("/equity_curve")
+def api_equity_curve():
+    strategy_id = _strategy_param()
+    days = _days_param()
+    capital = _capital_param()
+    downsample = _downsample_param()
 
     cache_key = f"equity_curve:{strategy_id}:{days}:{capital}:{downsample}"
     cached = chart_cache.get(cache_key)
     if cached:
         return jsonify(cached)
 
+    result = _get_backtest_result(strategy_id, days, capital)
     data = build_equity_curve(result, initial_capital=capital)
 
     if downsample > 0 and data["data"]["series"]:
@@ -68,20 +101,16 @@ def api_equity_curve():
 
 @chart_bp.route("/drawdown")
 def api_drawdown():
-    strategy_id = request.args.get("strategy_id", "ma_cross")
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
-
-    result = backtest_cache.get(strategy_id, days, capital)
-    if result is None:
-        result, _ = run_backtest(strategy_id, days, capital)
-        backtest_cache.set(strategy_id, days, capital, result)
+    strategy_id = _strategy_param()
+    days = _days_param()
+    capital = _capital_param()
 
     cache_key = f"drawdown:{strategy_id}:{days}:{capital}"
     cached = chart_cache.get(cache_key)
     if cached:
         return jsonify(cached)
 
+    result = _get_backtest_result(strategy_id, days, capital)
     response = build_drawdown(result)
     chart_cache.set(cache_key, response)
     return jsonify(response)
@@ -89,20 +118,16 @@ def api_drawdown():
 
 @chart_bp.route("/monthly_heatmap")
 def api_monthly_heatmap():
-    strategy_id = request.args.get("strategy_id", "ma_cross")
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
-
-    result = backtest_cache.get(strategy_id, days, capital)
-    if result is None:
-        result, _ = run_backtest(strategy_id, days, capital)
-        backtest_cache.set(strategy_id, days, capital, result)
+    strategy_id = _strategy_param()
+    days = _days_param()
+    capital = _capital_param()
 
     cache_key = f"monthly_heatmap:{strategy_id}:{days}:{capital}"
     cached = chart_cache.get(cache_key)
     if cached:
         return jsonify(cached)
 
+    result = _get_backtest_result(strategy_id, days, capital)
     response = build_monthly_returns_heatmap(result)
     chart_cache.set(cache_key, response)
     return jsonify(response)
@@ -110,20 +135,16 @@ def api_monthly_heatmap():
 
 @chart_bp.route("/pnl_distribution")
 def api_pnl_distribution():
-    strategy_id = request.args.get("strategy_id", "ma_cross")
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
-
-    result = backtest_cache.get(strategy_id, days, capital)
-    if result is None:
-        result, _ = run_backtest(strategy_id, days, capital)
-        backtest_cache.set(strategy_id, days, capital, result)
+    strategy_id = _strategy_param()
+    days = _days_param()
+    capital = _capital_param()
 
     cache_key = f"pnl_distribution:{strategy_id}:{days}:{capital}"
     cached = chart_cache.get(cache_key)
     if cached:
         return jsonify(cached)
 
+    result = _get_backtest_result(strategy_id, days, capital)
     response = build_pnl_distribution(result)
     chart_cache.set(cache_key, response)
     return jsonify(response)
@@ -131,21 +152,19 @@ def api_pnl_distribution():
 
 @chart_bp.route("/returns")
 def api_returns():
-    strategy_id = request.args.get("strategy_id", "ma_cross")
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
-    freq = request.args.get("freq", "daily")
-
-    result = backtest_cache.get(strategy_id, days, capital)
-    if result is None:
-        result, _ = run_backtest(strategy_id, days, capital)
-        backtest_cache.set(strategy_id, days, capital, result)
+    strategy_id = _strategy_param()
+    days = _days_param()
+    capital = _capital_param()
+    freq = validate_string_param(
+        request.args.get("freq"), "freq", allowed_values=list(VALID_RETURN_FREQS), default="daily"
+    )
 
     cache_key = f"returns:{strategy_id}:{days}:{capital}:{freq}"
     cached = chart_cache.get(cache_key)
     if cached:
         return jsonify(cached)
 
+    result = _get_backtest_result(strategy_id, days, capital)
     response = build_returns_bar(result, freq)
     chart_cache.set(cache_key, response)
     return jsonify(response)
@@ -194,20 +213,16 @@ def api_compare():
 
 @chart_bp.route("/risk")
 def api_risk():
-    strategy_id = request.args.get("strategy_id", "ma_cross")
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
-
-    result = backtest_cache.get(strategy_id, days, capital)
-    if result is None:
-        result, _ = run_backtest(strategy_id, days, capital)
-        backtest_cache.set(strategy_id, days, capital, result)
+    strategy_id = _strategy_param()
+    days = _days_param()
+    capital = _capital_param()
 
     cache_key = f"risk:{strategy_id}:{days}:{capital}"
     cached = chart_cache.get(cache_key)
     if cached:
         return jsonify(cached)
 
+    result = _get_backtest_result(strategy_id, days, capital)
     charts = build_risk_charts(result)
     response = {"code": 0, "data": charts, "message": "ok"}
     chart_cache.set(cache_key, response)
@@ -216,22 +231,17 @@ def api_risk():
 
 @chart_bp.route("/bundle")
 def api_bundle():
-    strategy_id = request.args.get("strategy_id", "ma_cross")
-    days = int(request.args.get("days", 60))
-    capital = int(request.args.get("capital", 10000))
-
-    result = backtest_cache.get(strategy_id, days, capital)
-    if result is None:
-        result, df = run_backtest(strategy_id, days, capital)
-        backtest_cache.set(strategy_id, days, capital, result)
-    else:
-        # Need df for kline chart; fetch separately if cached
-        df = fetch_real_market_data(days)
+    strategy_id = _strategy_param()
+    days = _days_param()
+    capital = _capital_param()
 
     cache_key = f"bundle:{strategy_id}:{days}:{capital}"
     cached = chart_cache.get(cache_key)
     if cached:
         return jsonify(cached)
+
+    result, df = run_backtest(strategy_id, days, capital)
+    backtest_cache.set(strategy_id, days, capital, result)
 
     bundle = {
         "metrics": {
@@ -239,7 +249,7 @@ def api_bundle():
             "sharpe_ratio": round(result.sharpe_ratio, 2),
             "max_drawdown_pct": round(result.max_drawdown_pct, 2),
             "win_rate": round(result.win_rate, 1),
-            "profit_factor": round(result.profit_factor, 2),
+            "profit_factor": finite_round(result.profit_factor),
             "total_trades": result.total_trades,
             "initial_capital": round(result.initial_capital, 2),
             "final_capital": round(result.final_capital, 2),
@@ -254,7 +264,7 @@ def api_bundle():
 
     for t in result.trades:
         bundle["trades"].append({
-            "id": bundle["trades"].__len__() + 1,
+            "id": len(bundle["trades"]) + 1,
             "side": t.side,
             "entry_time": str(t.entry_time),
             "exit_time": str(t.exit_time),

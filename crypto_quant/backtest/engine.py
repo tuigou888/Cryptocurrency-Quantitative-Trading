@@ -126,6 +126,9 @@ class BacktestEngine:
             self.entry_price = buy_price
             self.entry_time = timestamp
             self.capital -= (amount * buy_price + commission_cost)
+            self.strategy.state.position_side = "long"
+            self.strategy.state.position_size = amount
+            self.strategy.state.entry_price = buy_price
 
         elif signal.signal_type == SignalType.SELL and self.position > 0:
             sell_price = price * (1 - self.slippage)
@@ -160,6 +163,9 @@ class BacktestEngine:
         self.position = 0.0
         self.entry_price = 0.0
         self.entry_time = None
+        self.strategy.state.position_side = None
+        self.strategy.state.position_size = 0.0
+        self.strategy.state.entry_price = 0.0
 
     def _calculate_equity(self, current_price: float) -> float:
         return self.capital + self.position * current_price

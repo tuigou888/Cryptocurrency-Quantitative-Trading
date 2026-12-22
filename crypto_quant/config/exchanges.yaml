@@ -5,8 +5,12 @@ exchanges:
     secret: "${BINANCE_SECRET}"
     options:
       defaultType: "spot"
+    public_options:
+      fetchMarkets:
+        types: ["spot"]
     rate_limit: 1200
     sandbox: false
+    swap_sandbox_mode: demo
 
   okx:
     name: "OKX"

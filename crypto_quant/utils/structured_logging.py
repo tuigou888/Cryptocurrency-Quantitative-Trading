@@ -151,9 +151,12 @@ class StructuredLogger:
 
         self.info(f"AUDIT: {action} {entity}[{entity_id}]", audit=True, **entry)
 
-    def log_trade(self, trade_id: str, action: str, symbol: str, side: str, amount: float, price: float, pnl: Optional[float] = None, **kwargs):
+    def log_trade(self, trade_id: str, action: str, symbol: str, side: str,
+                  amount: Optional[float], price: float,
+                  pnl: Optional[float] = None, **kwargs):
+        amount_text = f" {amount}" if amount is not None else ""
         self.info(
-            f"Trade {action}: {side} {amount} {symbol} @ {price}",
+            f"Trade {action}: {side}{amount_text} {symbol} @ {price}",
             trade_id=trade_id,
             symbol=symbol,
             side=side,

@@ -52,6 +52,8 @@ class RiskManager:
             self._daily_pnl = 0.0
             self._daily_start_equity = equity
             self._daily_reset_time = now
+        elif self._daily_start_equity <= 0 and equity > 0:
+            self._daily_start_equity = equity
 
     def update_pnl(self, pnl: float) -> None:
         self._daily_pnl += pnl
@@ -67,6 +69,16 @@ class RiskManager:
             return RiskCheckResult(approved=True, reason="Hold signal, no action needed")
 
         self.update_equity(equity)
+
+        # Closing an existing position must never be blocked by entry-side
+        # risk limits (daily loss / drawdown / exposure).
+        if signal.signal_type in (SignalType.SELL, SignalType.CLOSE_LONG, SignalType.CLOSE_SHORT):
+            return RiskCheckResult(
+                approved=True,
+                reason="Closing position approved",
+                adjusted_amount=signal.amount,
+                risk_level="low",
+            )
 
         if equity <= 0:
             structured_logger.audit(
@@ -142,18 +154,34 @@ class RiskManager:
                 risk_level="high",
             )
 
-        if signal.signal_type in (SignalType.BUY, SignalType.SELL):
-            position_value = (signal.amount or 0) * signal.price
-            position_pct = position_value / equity if equity > 0 else 1
-
-            if position_pct > self.max_position_size_pct:
-                adjusted_amount = (equity * self.max_position_size_pct) / signal.price
-                logger.warning(
-                    f"Position size adjusted: {signal.amount} -> {adjusted_amount:.6f} "
-                    f"(max {self.max_position_size_pct:.0%} of equity)"
+        if signal.signal_type == SignalType.BUY:
+            signal.price = float(signal.price)
+            if signal.price <= 0:
+                return RiskCheckResult(
+                    approved=False,
+                    reason="Invalid signal price",
+                    risk_level="high",
                 )
-                signal.amount = adjusted_amount
 
+            if signal.amount is None or signal.amount <= 0:
+                signal.amount = float((equity * self.max_position_size_pct) / signal.price)
+                logger.info(
+                    f"Position size calculated: {signal.amount:.6f} "
+                    f"({self.max_position_size_pct:.0%} of equity)"
+                )
+            else:
+                signal.amount = float(signal.amount)
+                position_value = signal.amount * signal.price
+                position_pct = position_value / equity
+                if position_pct > self.max_position_size_pct:
+                    adjusted_amount = float((equity * self.max_position_size_pct) / signal.price)
+                    logger.warning(
+                        f"Position size adjusted: {signal.amount} -> {adjusted_amount:.6f} "
+                        f"(max {self.max_position_size_pct:.0%} of equity)"
+                    )
+                    signal.amount = adjusted_amount
+
+            position_value = signal.amount * signal.price
             total_exposure_pct = (self._total_exposure + position_value) / equity if equity > 0 else 1
             if total_exposure_pct > self.max_total_exposure_pct:
                 structured_logger.audit(
@@ -177,10 +205,10 @@ class RiskManager:
         suggested_stop_loss = None
         suggested_take_profit = None
         if signal.stop_loss is None and signal.signal_type == SignalType.BUY:
-            signal.stop_loss = signal.price * (1 - self.stop_loss_pct)
+            signal.stop_loss = float(signal.price) * (1 - self.stop_loss_pct)
             suggested_stop_loss = signal.stop_loss
         if signal.take_profit is None and signal.signal_type == SignalType.BUY:
-            signal.take_profit = signal.price * (1 + self.take_profit_pct)
+            signal.take_profit = float(signal.price) * (1 + self.take_profit_pct)
             suggested_take_profit = signal.take_profit
 
         risk_level = "low"

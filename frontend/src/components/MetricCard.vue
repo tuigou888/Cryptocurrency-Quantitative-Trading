@@ -1,18 +1,22 @@
 <template>
-  <div class="metric-card" :class="[borderClass, { 'has-delta': delta !== undefined && delta !== 0 }]">
+  <div class="metric-card" :class="toneClass">
     <div class="metric-label">{{ label }}</div>
     <div :class="['metric-value', valueClass]">
       <span class="metric-value-text">{{ displayValue }}</span>
       <span v-if="displayUnit" class="unit">{{ displayUnit }}</span>
     </div>
-    <div v-if="delta !== undefined && delta !== 0" :class="['metric-delta', deltaClass]">
-      <Icons :name="delta > 0 ? 'arrow-up' : 'arrow-down'" :size="14" class="metric-delta-icon" />
+    <div
+      v-if="delta !== undefined && delta !== null && delta !== 0"
+      :class="['metric-delta', deltaClass]"
+    >
+      <Icons :name="delta > 0 ? 'arrow-up' : 'arrow-down'" :size="13" class="metric-delta-icon" />
       <span>{{ Math.abs(delta).toFixed(2) }}%</span>
     </div>
     <div v-else-if="delta === 0" class="metric-delta neutral">
-      <Icons name="minus" :size="14" class="metric-delta-icon" />
+      <Icons name="minus" :size="13" class="metric-delta-icon" />
       <span>0.00%</span>
     </div>
+    <div v-if="hint" class="metric-hint">{{ hint }}</div>
   </div>
 </template>
 
@@ -20,80 +24,81 @@
 import { computed } from 'vue';
 import Icons from './Icons.vue';
 
-const props = withDefaults(defineProps<{
-  label: string;
-  value: number | string;
-  type?: 'number' | 'currency' | 'percent';
-  delta?: number;
-  positive?: boolean;
-  decimals?: number;
-}>(), {
-  type: 'number',
-  delta: undefined,
-  positive: true,
-  decimals: 2,
-});
+type MetricTone = 'default' | 'positive' | 'negative' | 'warning' | 'accent';
+
+const props = withDefaults(
+  defineProps<{
+    label: string;
+    value: number | string | null | undefined;
+    type?: 'number' | 'currency' | 'percent';
+    delta?: number;
+    tone?: MetricTone;
+    hint?: string;
+    decimals?: number;
+  }>(),
+  {
+    type: 'number',
+    delta: undefined,
+    tone: 'default',
+    hint: '',
+    decimals: undefined,
+  },
+);
 
 const displayValue = computed(() => {
   if (props.value == null || props.value === '') return '--';
   if (typeof props.value === 'string') return props.value;
 
-  const num = props.value as number;
+  const num = props.value;
+  if (!Number.isFinite(num)) return '--';
+
   switch (props.type) {
     case 'currency': {
-      const fmt = new Intl.NumberFormat('en-US', {
+      const digits = props.decimals ?? 2;
+      return new Intl.NumberFormat('en-US', {
         style: 'currency',
         currency: 'USD',
-        minimumFractionDigits: props.decimals,
-        maximumFractionDigits: props.decimals,
-      });
-      return fmt.format(num);
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      }).format(num);
     }
     case 'percent':
-      return num.toFixed(props.decimals);
-    default:
+      return num.toFixed(props.decimals ?? 2);
+    default: {
+      if (props.decimals !== undefined) {
+        return new Intl.NumberFormat('en-US', {
+          minimumFractionDigits: props.decimals,
+          maximumFractionDigits: props.decimals,
+        }).format(num);
+      }
       return new Intl.NumberFormat('en-US', {
         minimumFractionDigits: 0,
         maximumFractionDigits: 6,
       }).format(num);
+    }
   }
 });
 
-const displayUnit = computed(() => {
-  return props.type === 'percent' ? '%' : '';
-});
+const displayUnit = computed(() => (props.type === 'percent' ? '%' : ''));
 
-const valueClass = computed(() => {
-  if (props.delta == null) return 'neutral';
-  if (props.delta > 0) return props.positive !== false ? 'positive' : 'negative';
-  if (props.delta < 0) return props.positive !== false ? 'negative' : 'positive';
-  return 'neutral';
-});
+const toneClass = computed(() => (props.tone === 'default' ? '' : `tone-${props.tone}`));
+
+const valueClass = computed(() => (props.tone === 'default' ? '' : props.tone));
 
 const deltaClass = computed(() => {
-  if (props.delta == null) return '';
-  if (props.delta > 0) return props.positive !== false ? 'positive' : 'negative';
-  if (props.delta < 0) return props.positive !== false ? 'negative' : 'positive';
-  return 'neutral';
-});
-
-const borderClass = computed(() => {
-  if (props.delta == null) return '';
-  if (props.delta > 0) return props.positive !== false ? 'success-border' : 'danger-border';
-  if (props.delta < 0) return props.positive !== false ? 'danger-border' : 'success-border';
-  return '';
+  if (props.delta == null || props.delta === 0) return 'neutral';
+  return props.delta > 0 ? 'positive' : 'negative';
 });
 </script>
 
 <style scoped>
-.metric-card { position: relative; overflow: hidden; }
-.metric-card.has-delta { padding-bottom: 14px; }
-.metric-delta { margin-top: 6px; }
-.metric-delta-icon { stroke-width: 2.5; }
-.unit {
-  font-size: 0.75em;
-  opacity: 0.75;
-  margin-left: 2px;
-  font-weight: 500;
+.metric-value.tone-warning,
+.metric-value.warning {
+  color: var(--color-warning);
+}
+
+.metric-value.tone-accent,
+.metric-value.accent {
+  color: var(--color-accent);
 }
 </style>

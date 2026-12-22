@@ -1,5 +1,7 @@
 """Input validation helpers for Flask API endpoints."""
 
+import math
+
 
 class ValidationError(Exception):
     """Raised when a request parameter fails validation."""
@@ -30,14 +32,17 @@ def validate_int_param(value, name, min_val=1, max_val=365, default=60):
     if value is None or value == "":
         return default
 
+    if isinstance(value, bool):
+        raise ValidationError(name, f"必须是整数，当前值: {value!r}", value)
+
     try:
         result = int(value)
-    except (ValueError, TypeError):
-        raise ValidationError(name, f"must be an integer, got {value!r}", value)
+    except (ValueError, TypeError, OverflowError):
+        raise ValidationError(name, f"必须是整数，当前值: {value!r}", value)
 
     if result < min_val or result > max_val:
         raise ValidationError(
-            name, f"must be between {min_val} and {max_val}, got {result}", value
+            name, f"必须在 {min_val} 到 {max_val} 之间，当前值: {result}", value
         )
 
     return result
@@ -62,14 +67,20 @@ def validate_float_param(value, name, min_val=0.0, max_val=1000000.0, default=10
     if value is None or value == "":
         return default
 
+    if isinstance(value, bool):
+        raise ValidationError(name, f"必须是数字，当前值: {value!r}", value)
+
     try:
         result = float(value)
-    except (ValueError, TypeError):
-        raise ValidationError(name, f"must be a number, got {value!r}", value)
+    except (ValueError, TypeError, OverflowError):
+        raise ValidationError(name, f"必须是数字，当前值: {value!r}", value)
+
+    if not math.isfinite(result):
+        raise ValidationError(name, f"必须是有限数字，当前值: {value!r}", value)
 
     if result < min_val or result > max_val:
         raise ValidationError(
-            name, f"must be between {min_val} and {max_val}, got {result}", value
+            name, f"必须在 {min_val} 到 {max_val} 之间，当前值: {result}", value
         )
 
     return result
@@ -100,7 +111,7 @@ def validate_string_param(value, name, allowed_values=None, default=None):
     if allowed_values is not None and result not in allowed_values:
         allowed_str = ", ".join(str(v) for v in allowed_values)
         raise ValidationError(
-            name, f"must be one of [{allowed_str}], got {result!r}", value
+            name, f"必须是以下值之一 [{allowed_str}]，当前值: {result!r}", value
         )
 
     return result

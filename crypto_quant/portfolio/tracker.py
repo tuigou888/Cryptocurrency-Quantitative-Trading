@@ -21,9 +21,11 @@ class PortfolioSnapshot:
 
 class PortfolioTracker:
     def __init__(self, exchange_id: str, market_type: MarketType = MarketType.SPOT,
-                 initial_capital: Optional[float] = None):
+                 initial_capital: Optional[float] = None,
+                 config_id: Optional[str] = None):
         self.exchange_id = exchange_id
         self.market_type = market_type
+        self.config_id = config_id
         self._connector = None
         self._snapshots = deque(maxlen=10000)
         self._positions = {}
@@ -33,7 +35,10 @@ class PortfolioTracker:
     @property
     def connector(self) -> Any:
         if self._connector is None:
-            self._connector = ExchangeFactory.create(self.exchange_id, self.market_type)
+            if self.config_id:
+                self._connector = ExchangeFactory.create_from_config(self.config_id)
+            else:
+                self._connector = ExchangeFactory.create(self.exchange_id, self.market_type)
         return self._connector
 
     def update(self) -> PortfolioSnapshot:
