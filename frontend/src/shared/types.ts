@@ -175,6 +175,7 @@ export interface AccountSnapshotSummary {
 export interface RiskResponse {
   summary: RiskSummary
   risk_metrics: RiskMetric[]
+  equity_chart?: ChartData | null
   drawdown_chart: ChartData | null
   rolling_sharpe_chart: ChartData | null
   return_dist_chart: ChartData | null

@@ -108,6 +108,35 @@ class TestRSIStrategy:
         signal = strategy.generate_signal(result)
         assert isinstance(signal, Signal)
 
+    def _closes_frame(self, closes):
+        return pd.DataFrame(
+            {"close": closes},
+            index=pd.date_range("2026-01-01", periods=len(closes), freq="5min"),
+        )
+
+    def test_rsi_is_100_for_monotonic_gains(self):
+        strategy = RSIStrategy(period=14)
+        result = strategy.calculate_indicators(self._closes_frame([100.0 + i for i in range(20)]))
+        values = result["rsi"].dropna()
+        assert len(values) > 0
+        assert all(value == pytest.approx(100.0) for value in values)
+
+    def test_rsi_flat_prices_are_neutral(self):
+        strategy = RSIStrategy(period=14)
+        result = strategy.calculate_indicators(self._closes_frame([100.0] * 20))
+        values = result["rsi"].dropna()
+        assert len(values) > 0
+        assert all(value == pytest.approx(50.0) for value in values)
+
+    def test_rsi_wilder_smoothing_matches_known_values(self):
+        strategy = RSIStrategy(period=3)
+        result = strategy.calculate_indicators(
+            self._closes_frame([10.0, 11.0, 10.0, 12.0, 11.0, 13.0])
+        )
+        assert result["rsi"].dropna().tolist() == pytest.approx(
+            [50.0, 80.0, 55.17241379310345, 76.78571428571429]
+        )
+
 
 class TestGridStrategy:
     def test_init_default_params(self):
@@ -134,11 +163,50 @@ class TestGridStrategy:
 
     def test_reset(self, sample_ohlcv_data):
         strategy = GridStrategy()
-        strategy.calculate_indicators(sample_ohlcv_data)
+        strategy.set_param("symbol", "BTC/USDT")
+        result = strategy.calculate_indicators(sample_ohlcv_data)
+        strategy.generate_signal(result)
         assert len(strategy._grid_levels) > 0
         strategy.reset()
         assert len(strategy._grid_levels) == 0
         assert len(strategy._filled_grids) == 0
+
+    def _frame(self, closes):
+        return pd.DataFrame(
+            {
+                "open": closes, "high": closes, "low": closes,
+                "close": closes, "volume": [1.0] * len(closes),
+            },
+            index=pd.date_range("2026-01-01", periods=len(closes), freq="5min"),
+        )
+
+    def test_auto_center_first_bar_signal_does_not_depend_on_future_bars(self):
+        def first_bar_signal(closes):
+            strategy = GridStrategy(grid_num=4, grid_range_pct=0.1, amount_per_grid=0.001)
+            strategy.set_param("symbol", "BTC/USDT")
+            strategy.reset()
+            strategy.indicators = strategy.calculate_indicators(self._frame(closes))
+            return strategy.on_tick_with_index(0)
+
+        without_future = first_bar_signal([95.0, 100.0, 110.0])
+        with_future = first_bar_signal([95.0, 100.0, 110.0, 80.0])
+        assert without_future.signal_type == with_future.signal_type == SignalType.HOLD
+
+    def test_reset_clears_auto_center_but_preserves_explicit_center(self):
+        strategy = GridStrategy(grid_num=4, grid_range_pct=0.1)
+        strategy.set_param("symbol", "BTC/USDT")
+        strategy.generate_signal(strategy.calculate_indicators(self._frame([100.0])))
+        assert strategy.params["center_price"] == pytest.approx(100.0)
+        strategy.reset()
+        assert strategy.params["center_price"] is None
+        strategy.generate_signal(strategy.calculate_indicators(self._frame([200.0])))
+        assert strategy.params["center_price"] == pytest.approx(200.0)
+
+        explicit = GridStrategy(grid_num=4, grid_range_pct=0.1)
+        explicit.set_param("symbol", "BTC/USDT")
+        explicit.set_param("center_price", 50.0)
+        explicit.reset()
+        assert explicit.params["center_price"] == pytest.approx(50.0)
 
 
 class TestBaseStrategy:

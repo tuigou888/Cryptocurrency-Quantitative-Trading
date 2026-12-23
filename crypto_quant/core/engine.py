@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+import pandas as pd
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from core.event_bus import EventBus, Event, EventType
@@ -743,8 +744,15 @@ class TradingEngine:
         self._reconcile_done = True
         persisted = self._load_persisted_state()
         if persisted and persisted.get("symbol") == self.symbol:
-            if persisted.get("last_bar_time"):
-                self._last_bar_time = persisted.get("last_bar_time")
+            raw_last_bar_time = persisted.get("last_bar_time")
+            if raw_last_bar_time:
+                try:
+                    self._last_bar_time = pd.Timestamp(raw_last_bar_time)
+                except (TypeError, ValueError) as e:
+                    logger.warning(
+                        f"Ignoring invalid persisted last_bar_time "
+                        f"{raw_last_bar_time!r}: {e}"
+                    )
         try:
             self.order_manager.sync_open_orders(self.symbol)
             logger.info(
@@ -815,6 +823,9 @@ class TradingEngine:
                 self._persist_equity_snapshot()
                 return
             snapshot = self.portfolio_tracker.update()
+            if getattr(snapshot, "is_stale", False):
+                logger.warning("Portfolio snapshot is stale; skipping portfolio update")
+                return
             self.risk_manager.update_equity(snapshot.total_equity)
             position_value = sum(p.size * p.mark_price for p in snapshot.positions)
             self.risk_manager.update_exposure(
@@ -907,6 +918,8 @@ class TradingEngine:
 
     def _can_execute_signal(self, signal: Signal) -> bool:
         """Guard against opening duplicate longs or shorting while flat."""
+        if self.order_manager.has_pending_orders():
+            return False
         if signal.signal_type == SignalType.BUY:
             return self._position_side != "long"
         if signal.signal_type in (SignalType.SELL, SignalType.CLOSE_LONG):
@@ -987,7 +1000,8 @@ class TradingEngine:
             self.risk_manager.record_order()
             order = order_result.order
             self._last_position_change_at = datetime.now()
-            if order.status == OrderStatus.FILLED:
+            filled_amount = float(getattr(order_result.trade, "base_amount", 0) or 0)
+            if order.status == OrderStatus.FILLED or filled_amount > 0:
                 self._update_position_from_trade(order_result.trade)
                 self.event_bus.publish(Event(EventType.ORDER_FILLED, {
                     "order_id": order.id,
@@ -1021,6 +1035,13 @@ class TradingEngine:
             self._apply_sell_fill(trade.order, trade, base_amount)
 
     def _apply_buy_fill(self, order, trade, base_amount: float) -> None:
+        signal = getattr(trade, "signal", None)
+        if signal is not None and (
+            signal.signal_type == SignalType.CLOSE_SHORT
+            or (signal.reduce_only and signal.position_side == "short")
+        ):
+            self._apply_short_close(order, trade, base_amount)
+            return
         trade_price = float(order.price or trade.signal.price or 0)
         trade_fee = float(getattr(trade, "fee", 0) or getattr(order, "fee", 0) or 0)
         if self._position_side != "long":
@@ -1057,6 +1078,47 @@ class TradingEngine:
         trade_fee = float(getattr(trade, "fee", 0) or getattr(order, "fee", 0) or 0)
         close_amount = base_amount or self._position_size
         gross_pnl = float((trade_price - self._entry_price) * close_amount)
+        entry_fee_share = (
+            self._entry_fee * (close_amount / self._position_size)
+            if self._position_size > 0 else 0.0
+        )
+        total_fee = entry_fee_share + trade_fee
+        pnl = gross_pnl - total_fee
+        cost_basis = self._entry_price * close_amount + entry_fee_share
+        pnl_pct = (pnl / cost_basis * 100) if cost_basis > 0 else 0.0
+        self.risk_manager.update_pnl(pnl)
+        self._realized_pnl += pnl
+        cumulative = self._order_pnl_totals.get(order.id, 0.0) + pnl
+        cumulative_fee = self._order_fee_totals.get(order.id, 0.0) + total_fee
+        self._order_pnl_totals[order.id] = cumulative
+        self._order_fee_totals[order.id] = cumulative_fee
+        self.storage.update_trade_pnl(
+            order.id, cumulative, pnl_pct, fee=cumulative_fee,
+        )
+        self._position_size = max(self._position_size - close_amount, 0.0)
+        if self._position_size <= 1e-12:
+            self._position_side = None
+            self._position_size = 0.0
+            self._entry_price = 0.0
+            self._entry_fee = 0.0
+            self._entry_order_id = None
+            self._opened_at = None
+        else:
+            self._entry_fee = max(0.0, self._entry_fee - entry_fee_share)
+        self._last_position_change_at = datetime.now()
+        self.strategy.state.position_side = self._position_side
+        self.strategy.state.position_size = self._position_size
+        self.strategy.state.entry_price = self._entry_price
+
+    def _apply_short_close(self, order, trade, base_amount: float) -> None:
+        if self._position_side != "short":
+            return
+        trade_price = float(order.price or trade.signal.price or 0)
+        trade_fee = float(getattr(trade, "fee", 0) or getattr(order, "fee", 0) or 0)
+        close_amount = min(float(base_amount or self._position_size), self._position_size)
+        if close_amount <= 0:
+            return
+        gross_pnl = float((self._entry_price - trade_price) * close_amount)
         entry_fee_share = (
             self._entry_fee * (close_amount / self._position_size)
             if self._position_size > 0 else 0.0

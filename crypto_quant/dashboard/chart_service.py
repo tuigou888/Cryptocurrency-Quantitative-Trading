@@ -447,7 +447,12 @@ def build_compare_charts(days: int = 60, capital: float = 10000, df=None) -> dic
 def build_risk_charts(result: BacktestResult) -> dict:
     eq_df = pd.DataFrame(result.equity_curve)
     if eq_df.empty:
-        return {"drawdown_chart": {}, "return_dist_chart": {}, "rolling_sharpe_chart": {}}
+        return {
+            "equity_chart": {},
+            "drawdown_chart": {},
+            "return_dist_chart": {},
+            "rolling_sharpe_chart": {},
+        }
 
     eq_df["timestamp"] = pd.to_datetime(eq_df["timestamp"])
     eq_df.set_index("timestamp", inplace=True)
@@ -487,6 +492,9 @@ def build_risk_charts(result: BacktestResult) -> dict:
         "risk_metrics": risk_metrics,
     }
 
+    charts["equity_chart"] = build_equity_curve(
+        result, initial_capital=result.initial_capital,
+    )
     charts["drawdown_chart"] = build_drawdown(result)
 
     returns = eq_df["returns"].dropna()

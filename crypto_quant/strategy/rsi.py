@@ -32,8 +32,11 @@ class RSIStrategy(BaseStrategy, strategy_id="rsi", display_name="RSI超买超卖
                 avg_gain.iloc[i] = (avg_gain.iloc[i - 1] * (period - 1) + gain.iloc[i]) / period
                 avg_loss.iloc[i] = (avg_loss.iloc[i - 1] * (period - 1) + loss.iloc[i]) / period
 
-        rs = avg_gain / avg_loss.replace(0, np.inf)
+        rs = avg_gain / avg_loss.replace(0, np.nan)
         df["rsi"] = 100 - (100 / (1 + rs))
+        zero_loss = avg_loss == 0
+        df.loc[zero_loss & (avg_gain > 0), "rsi"] = 100.0
+        df.loc[zero_loss & (avg_gain == 0), "rsi"] = 50.0
         return df
 
     def generate_signal(self, data: pd.DataFrame) -> Signal:

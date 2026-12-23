@@ -189,6 +189,7 @@ def build_account_risk(
                 "period_label": "",
             },
             "risk_metrics": [],
+            "equity_chart": empty,
             "drawdown_chart": empty,
             "dd_dist_chart": empty,
             "return_dist_chart": empty,
@@ -230,6 +231,27 @@ def build_account_risk(
         if max_drawdown > 0 else 0.0
     )
     period_label = _period_label(median_seconds, same_day)
+    initial_equity = float(snapshot.get("initial_equity") or 0)
+
+    fig_eq = _chart_response(
+        "equity_curve", "账户权益曲线",
+        {"type": "datetime", "data": timestamps},
+        [{
+            "name": "账户权益",
+            "type": "line",
+            "data": [round(eq, 4) for eq in equities],
+            "smooth": True,
+            "symbol": "none",
+            "lineStyle": {"color": "#00d4aa", "width": 2},
+            "areaStyle": {"color": "rgba(0,212,170,0.08)"},
+        }],
+        subtitle=f"共 {len(series)} 个实际账户快照",
+        annotations=([{
+            "type": "initial_capital",
+            "y": round(initial_equity, 2),
+            "text": f"初始权益 ${initial_equity:,.0f}",
+        }] if initial_equity else []),
+    )
 
     fig_dd = _chart_response(
         "drawdown", "账户回撤曲线",
@@ -345,6 +367,7 @@ def build_account_risk(
             "period_label": period_label,
         },
         "risk_metrics": risk_metrics,
+        "equity_chart": fig_eq,
         "drawdown_chart": fig_dd,
         "dd_dist_chart": fig_dd,
         "return_dist_chart": fig_ret,

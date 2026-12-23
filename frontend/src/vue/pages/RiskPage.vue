@@ -83,6 +83,12 @@
           />
         </div>
 
+        <div v-if="chartData.equity_chart" class="charts-row">
+          <div class="chart-box chart-full">
+            <QuantChart :chartData="chartData.equity_chart" title="账户权益曲线" height="360px" :loading="loading" />
+          </div>
+        </div>
+
         <div class="charts-row">
           <div class="chart-box chart-full">
             <QuantChart :chartData="chartData.drawdown_chart" title="回撤走势" height="360px" :loading="loading" />

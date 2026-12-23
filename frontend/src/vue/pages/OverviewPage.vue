@@ -116,28 +116,6 @@
       </div>
 
       <template v-if="summary.has_data">
-        <div class="charts-row">
-          <div class="chart-box chart-full">
-            <QuantChart
-              :chartData="summary.equity_curve"
-              title="账户权益曲线"
-              height="340px"
-              :loading="loading"
-            />
-          </div>
-        </div>
-
-        <div v-if="summary.drawdown" class="charts-row">
-          <div class="chart-box chart-full">
-            <QuantChart
-              :chartData="summary.drawdown"
-              title="账户回撤曲线"
-              height="280px"
-              :loading="loading"
-            />
-          </div>
-        </div>
-
         <div class="page-section">
           <h2 class="page-section-title">
             <Icons name="pie-chart" :size="17" />
@@ -277,7 +255,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
-import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { dashboardApi } from '@shared/api';
 import {

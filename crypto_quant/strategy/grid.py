@@ -19,37 +19,66 @@ class GridStrategy(BaseStrategy, strategy_id="grid", display_name="网格交易"
         )
         self._grid_levels = []
         self._filled_grids = set()
+        self._auto_center = True
 
-    def calculate_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
-        df = data.copy()
+    def set_param(self, key: str, value) -> None:
+        super().set_param(key, value)
+        if key == "center_price":
+            self._auto_center = value is None
 
-        if self.params["center_price"] is None and not data.empty:
-            self.params["center_price"] = data["close"].iloc[-1]
-
-        center = self.params["center_price"]
+    def _configure_levels(self, center: float) -> tuple[float, float]:
         grid_num = self.params["grid_num"]
         range_pct = self.params["grid_range_pct"]
-
         upper = center * (1 + range_pct)
         lower = center * (1 - range_pct)
         step = (upper - lower) / grid_num
-
         self._grid_levels = [lower + i * step for i in range(grid_num + 1)]
+        return lower, upper
 
+    def calculate_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
+        df = data.copy()
+        center = self.params["center_price"]
+
+        if center is None:
+            # The automatic center is initialized causally from the first bar
+            # seen by generate_signal(), not from the last row of a preloaded
+            # (possibly future-containing) backtest DataFrame. Keep indicator
+            # columns causal as well until that per-bar initialization happens.
+            if data.empty:
+                df["grid_center"] = np.nan
+                df["grid_upper"] = np.nan
+                df["grid_lower"] = np.nan
+                return df
+            provisional_center = float(data["close"].iloc[0])
+            lower, upper = self._configure_levels(provisional_center)
+            df["grid_center"] = provisional_center
+            df["grid_upper"] = upper
+            df["grid_lower"] = lower
+            return df
+
+        lower, upper = self._configure_levels(float(center))
         df["grid_center"] = center
         df["grid_upper"] = upper
         df["grid_lower"] = lower
         return df
 
     def generate_signal(self, data: pd.DataFrame) -> Signal:
-        if not self._grid_levels or data.empty:
+        if data.empty:
             return self._default_hold_signal()
+
+        center = self.params["center_price"]
+        if center is None:
+            center = float(data["close"].iloc[-1])
+            self.params["center_price"] = center
+            self._auto_center = True
+            self._configure_levels(float(center))
+        elif not self._grid_levels:
+            self._configure_levels(float(center))
 
         current = data.iloc[-1]
         price = current["close"]
         symbol = self._resolve_symbol()
         amount = self.params["amount_per_grid"]
-        center = self.params["center_price"]
 
         # Take profit: sell a filled grid once price rises one grid step.
         for key in sorted(self._filled_grids):
@@ -93,5 +122,8 @@ class GridStrategy(BaseStrategy, strategy_id="grid", display_name="网格交易"
 
     def reset(self):
         super().reset()
+        if self._auto_center:
+            self.params["center_price"] = None
+        self._auto_center = self.params["center_price"] is None
         self._grid_levels = []
         self._filled_grids = set()

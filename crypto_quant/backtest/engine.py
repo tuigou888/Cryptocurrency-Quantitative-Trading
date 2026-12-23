@@ -86,6 +86,7 @@ class BacktestEngine:
         self.equity_curve: BoundedList[dict] = BoundedList(maxlen=MAX_EQUITY_POINTS)
         self.peak_equity = self.initial_capital
         self.max_drawdown = 0.0
+        self.max_drawdown_pct = 0.0
 
     def run(self) -> BacktestResult:
         logger.info(f"Starting backtest: {self.strategy.name} | {len(self.data)} bars")
@@ -108,6 +109,9 @@ class BacktestEngine:
             # so backtest results are not optimistic relative to live trading.
             self._check_risk_exit(current_price, current_time)
 
+            if i == data_len - 1 and self.position > 0:
+                self._close_position(current_price, current_time)
+
             equity = self._calculate_equity(current_price)
             self.equity_curve.append({
                 "timestamp": current_time,
@@ -122,11 +126,10 @@ class BacktestEngine:
             drawdown = self.peak_equity - equity
             if drawdown > self.max_drawdown:
                 self.max_drawdown = drawdown
-
-        if self.position > 0:
-            last_price = self.data["close"].iloc[-1]
-            last_time = self.data.index[-1]
-            self._close_position(last_price, last_time)
+            if self.peak_equity > 0:
+                drawdown_pct = drawdown / self.peak_equity * 100
+                if drawdown_pct > self.max_drawdown_pct:
+                    self.max_drawdown_pct = drawdown_pct
 
         self.strategy.on_stop()
 
@@ -223,11 +226,11 @@ class BacktestEngine:
         return self.capital + self.position * current_price
 
     def _generate_result(self) -> BacktestResult:
-        final_equity = self.equity_curve[-1]["equity"] if self.equity_curve else self.initial_capital
+        final_equity = float(self.capital)
         total_return = final_equity - self.initial_capital
         total_return_pct = (total_return / self.initial_capital) * 100 if self.initial_capital > 0 else 0
 
-        max_dd_pct = (self.max_drawdown / self.peak_equity) * 100 if self.peak_equity > 0 else 0
+        max_dd_pct = self.max_drawdown_pct
 
         winning = [t for t in self.trades if t.pnl > 0]
         losing = [t for t in self.trades if t.pnl <= 0]

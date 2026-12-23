@@ -175,6 +175,41 @@ class TestTrackedOrderFills:
         # No further updates once terminal.
         assert manager.refresh_tracked_orders() == []
 
+    def test_first_partial_fill_is_accounted_and_full_fill_adds_remainder(self, monkeypatch):
+        engine = TradingEngine(
+            exchange_id="okx", strategy=MACrossStrategy(),
+            symbol="BTC/USDT", timeframe="5m", dry_run=False,
+        )
+        engine.order_manager.storage = None
+        monkeypatch.setattr(engine.portfolio_tracker, "get_total_equity", lambda: 10000.0)
+        partial = Order(
+            id="partial-1", symbol="BTC/USDT", side=OrderSide.BUY,
+            order_type=OrderType.LIMIT, price=100.0, amount=2.0,
+            status=OrderStatus.PARTIALLY_FILLED, filled=1.0,
+        )
+        full = Order(
+            id="partial-1", symbol="BTC/USDT", side=OrderSide.BUY,
+            order_type=OrderType.LIMIT, price=100.0, amount=2.0,
+            status=OrderStatus.FILLED, filled=2.0,
+        )
+        connector = Mock()
+        connector.create_order.return_value = partial
+        connector.get_order.return_value = partial
+        engine.order_manager._connector = connector
+
+        engine._execute_signal(Signal(
+            signal_type=SignalType.BUY, symbol="BTC/USDT",
+            price=100.0, amount=2.0, order_type=OrderType.LIMIT,
+        ))
+        assert engine._position_side == "long"
+        assert engine._position_size == pytest.approx(1.0)
+
+        connector.get_order.return_value = full
+        engine._process_pending_orders()
+        assert engine._position_side == "long"
+        assert engine._position_size == pytest.approx(2.0)
+        assert len(engine.order_manager.get_trade_history()) == 2
+
     def test_canceled_order_leaves_tracking(self):
         manager, connector = self._manager()
         signal = Signal(
@@ -323,6 +358,65 @@ class TestRiskFrequencyAndEmergency:
         assert not rejected.approved
         assert "deviat" in rejected.reason.lower()
 
+    def test_open_order_updates_risk_count_and_blocks_next_entry(self):
+        connector = Mock()
+        connector.exchange = Mock()
+        connector.exchange.load_markets.return_value = None
+        connector.exchange.market.return_value = {
+            "contractSize": 0.01, "precision": {"amount": 0.01},
+        }
+        connector.exchange.amount_to_precision.side_effect = lambda s, a: round(a, 2)
+        open_order = Order(
+            id="open-1", symbol="BTC/USDT:USDT", side=OrderSide.BUY,
+            order_type=OrderType.LIMIT, price=100.0, amount=2.0,
+            status=OrderStatus.OPEN, filled=0.0,
+        )
+        connector.create_order.return_value = open_order
+        connector.get_order.return_value = open_order
+        risk = RiskManager({"max_open_orders": 1})
+        manager = OrderManager(
+            exchange_id="okx", risk_manager=risk, dry_run=False,
+            market_type=MarketType.SWAP, config_id="demo",
+        )
+        manager._connector = connector
+
+        signal = Signal(
+            signal_type=SignalType.BUY, symbol="BTC/USDT:USDT",
+            price=100.0, amount=0.02, order_type=OrderType.LIMIT,
+        )
+        first = manager.execute_signal(signal, 10000)
+        assert first.success
+        assert risk.get_status()["open_orders"] == 1
+
+        second = manager.execute_signal(Signal(
+            signal_type=SignalType.BUY, symbol="BTC/USDT:USDT",
+            price=101.0, amount=0.02, order_type=OrderType.LIMIT,
+        ), 10000)
+        assert not second.success
+        assert "max open orders" in second.error.lower()
+        assert connector.create_order.call_count == 1
+
+        full = Order(
+            id="open-1", symbol="BTC/USDT:USDT", side=OrderSide.BUY,
+            order_type=OrderType.LIMIT, price=100.0, amount=2.0,
+            status=OrderStatus.FILLED, filled=2.0,
+        )
+        connector.get_order.return_value = full
+        manager.refresh_tracked_orders()
+        assert risk.get_status()["open_orders"] == 0
+
+    def test_engine_blocks_signal_while_an_order_is_pending(self):
+        engine = TradingEngine(
+            exchange_id="binance", strategy=MACrossStrategy(),
+            symbol="BTC/USDT", timeframe="5m", dry_run=False,
+        )
+        engine.order_manager.has_pending_orders = Mock(return_value=True)
+        signal = Signal(
+            signal_type=SignalType.BUY, symbol="BTC/USDT",
+            price=100.0, amount=0.01,
+        )
+        assert engine._can_execute_signal(signal) is False
+
     def test_emergency_stop_blocks_entries_but_allows_closes(self):
         rm = RiskManager({"emergency_stop": True})
         rm.update_equity(10000)
@@ -433,6 +527,62 @@ class TestReconciliation:
         assert engine._position_side == "long"
         assert engine._position_size == pytest.approx(0.01)
 
+    def test_close_short_fill_clears_short_without_opening_long(self, monkeypatch):
+        engine = TradingEngine(
+            exchange_id="binance", strategy=MACrossStrategy(),
+            symbol="BTC/USDT", timeframe="5m", dry_run=True,
+        )
+        engine.order_manager.storage = None
+        monkeypatch.setattr(engine, "_update_portfolio", lambda: None)
+        monkeypatch.setattr(engine.portfolio_tracker, "get_total_equity", lambda: 10000.0)
+        engine._position_side = "short"
+        engine._position_size = 0.02
+        engine._entry_price = 100.0
+        engine._entry_fee = 0.0
+        engine.strategy.state.position_side = "short"
+        engine.strategy.state.position_size = 0.02
+        engine.strategy.state.entry_price = 100.0
+
+        engine._execute_signal(Signal(
+            signal_type=SignalType.CLOSE_SHORT, symbol="BTC/USDT", price=90.0,
+        ))
+
+        assert engine._position_side is None
+        assert engine._position_size == 0.0
+        assert engine._entry_price == 0.0
+        assert engine.strategy.state.position_side is None
+        assert engine.strategy.state.position_size == 0.0
+        close_fee = 90.0 * 0.02 * 0.001
+        assert engine.risk_manager._daily_pnl == pytest.approx(
+            (100.0 - 90.0) * 0.02 - close_fee
+        )
+
+    def test_stale_portfolio_snapshot_does_not_erase_positions_or_seed_equity(self, monkeypatch):
+        engine = TradingEngine(
+            exchange_id="okx", strategy=MACrossStrategy(),
+            symbol="BTC/USDT", timeframe="5m", dry_run=False,
+        )
+        engine.order_manager.storage = None
+        engine.storage.save_position_snapshots(None, [{
+            "symbol": "BTC/USDT", "side": "long", "size": 0.01,
+            "entry_price": 100.0, "mark_price": 100.0,
+            "unrealized_pnl": 0.0, "leverage": 1,
+        }])
+        snapshot = Mock(
+            is_stale=True, positions=[], total_equity=10000.0,
+            available_balance=0.0, unrealized_pnl=0.0,
+        )
+        monkeypatch.setattr(engine.portfolio_tracker, "update", lambda: snapshot)
+
+        engine._update_portfolio_locked()
+
+        positions = engine.storage.get_position_snapshots(None)
+        assert len(positions) == 1
+        assert positions[0]["symbol"] == "BTC/USDT"
+        assert positions[0]["size"] == pytest.approx(0.01)
+        assert engine.storage.get_equity_snapshots(None) == []
+        assert engine._initial_equity_known is False
+
     def test_sync_open_orders_adopts_existing_orders_into_tracking(self):
         connector = Mock()
         connector.exchange = Mock()
@@ -468,7 +618,34 @@ class TestReconciliation:
         engine._reconcile_with_exchange()
         engine.order_manager.sync_open_orders.assert_called_once_with("BTC/USDT")
         engine._sync_position_from_exchange.assert_called_once_with(force=True)
-        assert engine._last_bar_time == "2026-01-01 00:00:00"
+        assert engine._last_bar_time == pd.Timestamp("2026-01-01 00:00:00")
+
+    def test_restored_bar_time_is_comparable_with_incoming_candles(self, monkeypatch, tmp_path):
+        engine = TradingEngine(
+            exchange_id="okx", strategy=MACrossStrategy(),
+            symbol="BTC/USDT", timeframe="5m", dry_run=False,
+        )
+        engine.order_manager.storage = None
+        bar_time = (datetime.now() - timedelta(minutes=10)).replace(second=0, microsecond=0)
+        engine._state_path = tmp_path / "engine_state.json"
+        engine._state_path.write_text(
+            f'{{"symbol": "BTC/USDT", "last_bar_time": "{pd.Timestamp(bar_time)}"}}'
+        )
+        engine.order_manager.sync_open_orders = Mock()
+        engine._sync_position_from_exchange = Mock()
+        engine._reconcile_with_exchange()
+
+        engine._sync_position_from_exchange = lambda *a, **k: None
+        engine._running = True
+        engine._update_portfolio = lambda: None
+        df = pd.DataFrame(
+            {"open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0], "volume": [1.0]},
+            index=pd.DatetimeIndex([bar_time]),
+        )
+        monkeypatch.setattr(engine.data_manager, "get_latest_candles", lambda *a, **k: df)
+        result = engine._on_tick()
+        assert result is not None
+        assert result.get("skipped") == "no_new_bar"
 
     def test_persist_state_writes_json(self, tmp_path):
         engine = TradingEngine(
@@ -636,6 +813,71 @@ class TestBacktestConsistency:
         assert len(result.trades) == 2
         assert result.trades[0].amount == pytest.approx(0.4)
         assert result.trades[1].amount == pytest.approx(0.6)
+
+    def test_backtest_final_capital_matches_closed_trade_after_commission(self):
+        from backtest.engine import BacktestEngine
+        from strategy.base import BaseStrategy
+
+        class BuyOnceStrategy(BaseStrategy):
+            def __init__(self):
+                super().__init__(name="BuyOnce", params={"symbol": "BTC/USDT"})
+                self.bought = False
+
+            def calculate_indicators(self, data):
+                return data
+
+            def generate_signal(self, data):
+                if not self.bought:
+                    self.bought = True
+                    return Signal(
+                        signal_type=SignalType.BUY, symbol="BTC/USDT",
+                        price=100.0, amount=10.0,
+                    )
+                return Signal(signal_type=SignalType.HOLD, symbol="BTC/USDT", price=100.0)
+
+        result = BacktestEngine(
+            BuyOnceStrategy(), self._prices([100.0, 100.0]),
+            initial_capital=10000, commission=0.001, slippage=0.0,
+            stop_loss_pct=0.0, take_profit_pct=0.0,
+        ).run()
+
+        assert result.final_capital == pytest.approx(9998.0)
+        assert result.total_return == pytest.approx(-2.0)
+        assert result.total_return_pct == pytest.approx(-0.02)
+        assert len(result.trades) == 1
+        assert result.trades[0].pnl == pytest.approx(-2.0)
+        assert result.trades[0].commission == pytest.approx(2.0)
+        assert result.equity_curve[-1]["equity"] == pytest.approx(result.final_capital)
+
+    def test_max_drawdown_pct_uses_peak_at_time_of_drawdown(self):
+        from backtest.engine import BacktestEngine
+        from strategy.base import BaseStrategy
+
+        class FullSizeBuyAndHold(BaseStrategy):
+            def __init__(self):
+                super().__init__(name="BuyHold", params={"symbol": "BTC/USDT"})
+                self.bought = False
+
+            def calculate_indicators(self, data):
+                return data
+
+            def generate_signal(self, data):
+                if not self.bought:
+                    self.bought = True
+                    return Signal(
+                        signal_type=SignalType.BUY, symbol="BTC/USDT",
+                        price=100.0, amount=100.0,
+                    )
+                return Signal(signal_type=SignalType.HOLD, symbol="BTC/USDT", price=100.0)
+
+        result = BacktestEngine(
+            FullSizeBuyAndHold(), self._prices([100.0, 90.0, 150.0]),
+            initial_capital=10000, commission=0.0, slippage=0.0,
+            position_size_pct=1.0, stop_loss_pct=0.0, take_profit_pct=0.0,
+        ).run()
+
+        assert result.max_drawdown == pytest.approx(1000.0)
+        assert result.max_drawdown_pct == pytest.approx(10.0)
 
     def test_backtest_applies_stop_loss(self):
         from backtest.engine import BacktestEngine

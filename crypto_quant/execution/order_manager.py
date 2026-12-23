@@ -189,6 +189,9 @@ class OrderManager:
             SignalType.SELL, SignalType.CLOSE_LONG, SignalType.CLOSE_SHORT,
         ) or bool(signal.reduce_only)
 
+    def _sync_open_order_count(self) -> None:
+        self.risk_manager.update_open_orders(len(self._open_orders))
+
     def _build_order_params(self, signal: Signal, order_side: OrderSide) -> dict:
         """Build exchange parameters for placement.
 
@@ -360,6 +363,7 @@ class OrderManager:
                     fee_reported=fee,
                     client_order_id=order.client_order_id or "",
                 )
+            self._sync_open_order_count()
 
         if self.storage:
             cost = _to_float(order.cost)
@@ -449,11 +453,13 @@ class OrderManager:
             if order:
                 order.status = OrderStatus.CANCELED
             self._open_orders.pop(order_id, None)
+            self._sync_open_order_count()
             logger.info(f"[DRY RUN] Canceled order: {order_id}")
             return True
         try:
             self.connector.cancel_order(order_id, target_symbol)
             self._open_orders.pop(order_id, None)
+            self._sync_open_order_count()
             logger.info(f"Canceled order: {order_id}")
             return True
         except Exception as e:
@@ -482,6 +488,7 @@ class OrderManager:
             self._open_orders.pop(order_id, None)
             canceled.append(order)
 
+        self._sync_open_order_count()
         return canceled
 
     def sync_open_orders(self, symbol: Optional[str] = None) -> None:
@@ -496,7 +503,7 @@ class OrderManager:
         try:
             open_orders = self.connector.get_open_orders(symbol or "")
             self._open_orders = {o.id: o for o in open_orders}
-            self.risk_manager.update_open_orders(len(self._open_orders))
+            self._sync_open_order_count()
             for order in open_orders:
                 if order.id in self._tracked_orders:
                     continue
@@ -564,6 +571,7 @@ class OrderManager:
                     )
             else:
                 self._open_orders[order_id] = fetched
+        self._sync_open_order_count()
         return updates
 
     def _persist_order_update(self, tracked: TrackedOrder, order: Order) -> None:
@@ -619,6 +627,7 @@ class OrderManager:
                 client_order_id=client_id,
             )
             resolved.append((meta, order))
+        self._sync_open_order_count()
         return resolved
 
     def has_pending_orders(self) -> bool:
