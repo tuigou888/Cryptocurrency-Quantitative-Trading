@@ -139,6 +139,7 @@ import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
+import { formatSourceText } from '@shared/sourceText';
 import type { RiskResponse } from '@shared/types';
 
 const chartData = ref<RiskResponse | null>(null);
@@ -149,27 +150,7 @@ const strategy = ref('ma_cross');
 const days = ref(60);
 const abortController = new AbortController();
 
-const sourceText = computed(() => {
-  const s = chartData.value?.source;
-  if (!s) return '';
-  if (s.type === 'account') {
-    const parts = [`${s.exchange_name || 'OKX'} 实际账户`];
-    if (s.config_name) parts.push(s.config_name);
-    if (s.snapshots) parts.push(`${s.snapshots} 个权益快照`);
-    if (s.fetched_at) parts.push(`读取于 ${s.fetched_at.slice(0, 19).replace('T', ' ')}`);
-    return parts.join(' · ');
-  }
-  const parts: string[] = [];
-  if (s.exchange_name) parts.push(`${s.exchange_name} 公共历史行情 API`);
-  if (s.symbol) parts.push(s.symbol);
-  if (s.timeframe) parts.push(s.timeframe);
-  if (s.bars) parts.push(`${s.bars} 根 K 线`);
-  if (s.start && s.end) {
-    parts.push(`${s.start.slice(0, 16).replace('T', ' ')} ~ ${s.end.slice(0, 16).replace('T', ' ')}`);
-  }
-  parts.push('回测为模拟撮合');
-  return parts.join(' · ');
-});
+const sourceText = computed(() => formatSourceText(chartData.value?.source, true));
 
 const riskHint = computed(() => {
   const period = chartData.value?.summary.period_label;

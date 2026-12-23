@@ -69,7 +69,7 @@ npm run format
 
 The backend serves **two API tiers** from the Flask app:
 
-- **Legacy API** (`/api/*`) — returns Plotly JSON format (used by `PlotlyChart.vue` for backward compatibility)
+- **Legacy API** (`/api/*`) — returns Plotly JSON format as a thin compatibility adapter for external consumers; the Vue frontend uses v1
 - **v1 Chart API** (`/api/v1/charts/*`) — returns standardized ECharts-ready JSON schema (used by `QuantChart.vue`)
 
 The v1 API is the preferred path. The `chart_service.py` module converts backtest results into the standardized JSON schema, and `chart_api.py` registers these as Flask Blueprint routes. The bundle endpoint (`/api/v1/charts/bundle`) returns all charts + metrics + trades in one request.

@@ -1,8 +1,7 @@
-import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
 from flask import Blueprint, jsonify, request
 
+from analytics import compute_backtest_risk
 from dashboard.common import run_backtest
 from dashboard.constants import DARK_LAYOUT, DARK_MARGIN, fig_to_json
 from dashboard.validators import validate_float_param, validate_int_param
@@ -12,8 +11,8 @@ bp = Blueprint("risk", __name__)
 
 def build_risk_data(days=60, capital=10000):
     result, df = run_backtest("ma_cross", days, capital)
-    eq_df = pd.DataFrame(result.equity_curve)
-    if eq_df.empty:
+    risk = compute_backtest_risk(result)
+    if risk is None:
         return {
             "summary": {},
             "risk_metrics": [],
@@ -23,34 +22,8 @@ def build_risk_data(days=60, capital=10000):
             "rolling_sharpe_chart": {},
         }
 
-    eq_df["timestamp"] = pd.to_datetime(eq_df["timestamp"])
-    eq_df.set_index("timestamp", inplace=True)
-    eq_df["returns"] = eq_df["equity"].pct_change()
-    eq_df["drawdown"] = (
-        (eq_df["equity"] - eq_df["equity"].cummax()) / eq_df["equity"].cummax() * 100
-    )
-    eq_df["peak"] = eq_df["equity"].cummax()
-
-    daily_returns = eq_df["returns"].dropna().resample("D").sum()
-    var_95 = daily_returns.quantile(0.05) if len(daily_returns) > 0 else 0
-    cvar_95 = (
-        daily_returns[daily_returns <= var_95].mean()
-        if len(daily_returns) > 0 and var_95 < 0
-        else 0
-    )
-    volatility = (
-        daily_returns.std() * np.sqrt(365) * 100 if len(daily_returns) > 1 else 0
-    )
-    sortino = (
-        (daily_returns.mean() / daily_returns[daily_returns < 0].std() * np.sqrt(365))
-        if len(daily_returns[daily_returns < 0]) > 1
-        else 0
-    )
-    calmar = (
-        (result.total_return_pct / result.max_drawdown_pct)
-        if result.max_drawdown_pct > 0
-        else 0
-    )
+    eq_df = risk["eq_df"]
+    returns = risk["returns"]
 
     fig_dd = go.Figure()
     fig_dd.add_trace(
@@ -88,7 +61,6 @@ def build_risk_data(days=60, capital=10000):
         margin=DARK_MARGIN,
     )
 
-    returns = eq_df["returns"].dropna()
     fig_ret = go.Figure()
     if len(returns) > 0:
         fig_ret.add_trace(
@@ -116,13 +88,11 @@ def build_risk_data(days=60, capital=10000):
 
     fig_rs = go.Figure()
     if len(returns) > 30:
-        rolling_sharpe = (
-            returns.rolling(30).mean() / returns.rolling(30).std() * np.sqrt(365 * 24)
-        )
+        valid = risk["rolling_valid"]
         fig_rs.add_trace(
             go.Scatter(
-                x=returns.index[30:],
-                y=rolling_sharpe[30:],
+                x=valid.index,
+                y=valid.values,
                 line=dict(color="#ffa502", width=1.5),
                 name="滚动夏普",
             )
@@ -139,29 +109,9 @@ def build_risk_data(days=60, capital=10000):
         margin=DARK_MARGIN,
     )
 
-    risk_metrics = [
-        {"metric": "最大回撤", "value": f"-{result.max_drawdown_pct:.2f}%"},
-        {"metric": "VaR (95%)", "value": f"{var_95*100:.2f}%"},
-        {"metric": "CVaR / 期望损失 (95%)", "value": f"{cvar_95*100:.2f}%"},
-        {"metric": "年化波动率", "value": f"{volatility:.2f}%"},
-        {"metric": "夏普比率", "value": f"{result.sharpe_ratio:.2f}"},
-        {"metric": "Sortino比率", "value": f"{sortino:.2f}"},
-        {"metric": "Calmar比率", "value": f"{calmar:.2f}"},
-        {"metric": "日均收益率", "value": f"{daily_returns.mean()*100:.4f}%"},
-        {"metric": "日均波动率", "value": f"{daily_returns.std()*100:.4f}%"},
-        {"metric": "最大单日亏损", "value": f"{daily_returns.min()*100:.2f}%"},
-        {"metric": "最大单日盈利", "value": f"{daily_returns.max()*100:.2f}%"},
-        {"metric": "正收益天数占比", "value": f"{(daily_returns > 0).mean()*100:.1f}%"},
-    ]
-
     return {
-        "summary": {
-            "max_drawdown_pct": round(result.max_drawdown_pct, 2),
-            "var_95": round(var_95 * 100, 2),
-            "cvar_95": round(cvar_95 * 100, 2),
-            "volatility": round(volatility, 2),
-        },
-        "risk_metrics": risk_metrics,
+        "summary": risk["summary"],
+        "risk_metrics": risk["risk_metrics"],
         "drawdown_chart": fig_to_json(fig_dd),
         "dd_dist_chart": fig_to_json(fig_dd_hist),
         "return_dist_chart": fig_to_json(fig_ret),

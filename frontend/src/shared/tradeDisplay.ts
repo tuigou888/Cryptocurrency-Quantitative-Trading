@@ -49,3 +49,12 @@ export function tradeStatusClass(status: string | null | undefined): string {
   }
   return 'badge-neutral';
 }
+
+export function executionModeLabel(
+  dryRun: boolean | null | undefined,
+  sandbox?: boolean | null,
+): string {
+  if (dryRun == null) return '-';
+  if (dryRun) return '本地模拟成交';
+  return sandbox === false ? '实盘真实下单' : '模拟盘真实下单';
+}

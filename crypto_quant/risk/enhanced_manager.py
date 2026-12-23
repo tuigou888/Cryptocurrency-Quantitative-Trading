@@ -2,8 +2,7 @@ from typing import Optional, Dict, Any, Deque
 from collections import deque
 import numpy as np
 
-from strategy.base import Signal, SignalType
-from utils.logger import logger
+from strategy.base import Signal
 from utils.rate_limiter import RateLimiter
 from utils.circuit_breaker import CircuitBreaker
 from risk.manager import RiskManager, RiskCheckResult
@@ -127,101 +126,31 @@ class EnhancedRiskManager(RiskManager):
         kelly = max(0, min(kelly, self.max_position_size_pct))
         return kelly * self.kelly_fraction
 
-    def check_signal(self, signal: Signal, equity: float) -> RiskCheckResult:
-        if signal.signal_type == SignalType.HOLD:
-            return RiskCheckResult(approved=True, reason="Hold signal, no action needed")
-
+    def _pre_signal_check(self, signal: Signal) -> Optional[RiskCheckResult]:
         if not self._circuit_breaker.can_execute():
             return RiskCheckResult(
                 approved=False,
                 reason=f"Circuit breaker {self._circuit_breaker.state.value} - trading paused",
                 risk_level="critical",
             )
-
         if not self._rate_limiter.allow():
             return RiskCheckResult(
                 approved=False,
                 reason="Rate limit exceeded",
                 risk_level="high",
             )
+        return None
 
-        # Delegate equity update (also tracks equity history)
-        self.update_equity(equity)
+    def _max_position_fraction(self, signal: Signal) -> float:
+        kelly_size = self.calculate_kelly_position(signal.symbol, signal.price)
+        return max(0.0, min(self.max_position_size_pct, kelly_size))
 
-        if equity <= 0:
+    def _on_risk_rejection(self, reason: str) -> None:
+        if reason in ("no_equity", "daily_loss_limit", "max_drawdown"):
             self._circuit_breaker.record_failure()
-            return RiskCheckResult(approved=False, reason="No equity available", risk_level="critical")
 
-        daily_loss_limit = self._daily_start_equity * self.max_daily_loss_pct
-        if self._daily_pnl < -daily_loss_limit:
-            self._circuit_breaker.record_failure()
-            return RiskCheckResult(
-                approved=False,
-                reason=f"Daily loss limit reached: {self._daily_pnl:.2f} < -{daily_loss_limit:.2f}",
-                risk_level="critical",
-            )
-
-        if self._peak_equity > 0:
-            drawdown = (self._peak_equity - self._current_equity) / self._peak_equity
-            if drawdown > self.max_drawdown_pct:
-                self._circuit_breaker.record_failure()
-                return RiskCheckResult(
-                    approved=False,
-                    reason=f"Max drawdown exceeded: {drawdown:.2%} > {self.max_drawdown_pct:.2%}",
-                    risk_level="critical",
-                )
-
-        if self._open_orders_count >= self.max_open_orders:
-            return RiskCheckResult(
-                approved=False,
-                reason=f"Max open orders reached: {self._open_orders_count}/{self.max_open_orders}",
-                risk_level="high",
-            )
-
-        # Enhanced: Kelly-based position sizing
-        if signal.signal_type in (SignalType.BUY, SignalType.SELL):
-            position_value = (signal.amount or 0) * signal.price
-            kelly_size = self.calculate_kelly_position(signal.symbol, signal.price)
-            position_pct = position_value / equity if equity > 0 else 1
-
-            max_size = min(self.max_position_size_pct, kelly_size)
-            if position_pct > max_size:
-                adjusted_amount = (equity * max_size) / signal.price
-                logger.warning(
-                    f"Position size adjusted: {signal.amount} -> {adjusted_amount:.6f} "
-                    f"(Kelly: {kelly_size:.2%}, max: {self.max_position_size_pct:.0%})"
-                )
-                signal.amount = adjusted_amount
-
-            total_exposure_pct = (self._total_exposure + position_value) / equity if equity > 0 else 1
-            if total_exposure_pct > self.max_total_exposure_pct:
-                return RiskCheckResult(
-                    approved=False,
-                    reason=f"Total exposure would exceed limit: {total_exposure_pct:.2%} > {self.max_total_exposure_pct:.2%}",
-                    risk_level="high",
-                )
-
-        # Enhanced: set stop_loss/take_profit directly on signal
-        if signal.stop_loss is None and signal.signal_type == SignalType.BUY:
-            signal.stop_loss = signal.price * (1 - self.stop_loss_pct)
-        if signal.take_profit is None and signal.signal_type == SignalType.BUY:
-            signal.take_profit = signal.price * (1 + self.take_profit_pct)
-
-        risk_level = "low"
-        if self._daily_pnl < 0:
-            risk_level = "medium"
-        if self._peak_equity > 0:
-            drawdown = (self._peak_equity - self._current_equity) / self._peak_equity
-            if drawdown > self.max_drawdown_pct * 0.5:
-                risk_level = "high"
-
+    def _on_signal_approved(self, signal: Signal) -> None:
         self._circuit_breaker.record_success()
-        return RiskCheckResult(
-            approved=True,
-            reason="Signal approved",
-            adjusted_amount=signal.amount,
-            risk_level=risk_level,
-        )
 
     def get_status(self) -> dict[str, Any]:
         # Get base status from parent

@@ -75,9 +75,27 @@ class RiskManager:
     def update_exposure(self, exposure: float) -> None:
         self._total_exposure = exposure
 
+    def _pre_signal_check(self, signal: Signal) -> Optional[RiskCheckResult]:
+        """Hook for subclasses to add risk checks before equity is updated."""
+        return None
+
+    def _on_risk_rejection(self, reason: str) -> None:
+        """Hook for subclasses to react to critical risk rejections."""
+
+    def _on_signal_approved(self, signal: Signal) -> None:
+        """Hook for subclasses to react to approved signals."""
+
+    def _max_position_fraction(self, signal: Signal) -> float:
+        """Maximum fraction of equity used for one entry signal."""
+        return self.max_position_size_pct
+
     def check_signal(self, signal: Signal, equity: float) -> RiskCheckResult:
         if signal.signal_type == SignalType.HOLD:
             return RiskCheckResult(approved=True, reason="Hold signal, no action needed")
+
+        pre_check = self._pre_signal_check(signal)
+        if pre_check is not None:
+            return pre_check
 
         self.update_equity(equity)
 
@@ -120,6 +138,7 @@ class RiskManager:
                     "equity": equity,
                 },
             )
+            self._on_risk_rejection("no_equity")
             return RiskCheckResult(approved=False, reason="No equity available", risk_level="critical")
 
         daily_loss_limit = self._daily_start_equity * self.max_daily_loss_pct
@@ -136,6 +155,7 @@ class RiskManager:
                     "symbol": signal.symbol,
                 },
             )
+            self._on_risk_rejection("daily_loss_limit")
             return RiskCheckResult(
                 approved=False,
                 reason=f"Daily loss limit reached: {self._daily_pnl:.2f} < -{daily_loss_limit:.2f}",
@@ -157,6 +177,7 @@ class RiskManager:
                         "symbol": signal.symbol,
                     },
                 )
+                self._on_risk_rejection("max_drawdown")
                 return RiskCheckResult(
                     approved=False,
                     reason=f"Max drawdown exceeded: {drawdown:.2%} > {self.max_drawdown_pct:.2%}",
@@ -195,24 +216,25 @@ class RiskManager:
                     risk_level="high",
                 )
 
+            max_fraction = self._max_position_fraction(signal)
             if signal.amount is None or signal.amount <= 0:
                 # Margin-based sizing: equity * position_pct * leverage buys
                 # that much notional exposure, matching the configured leverage.
-                notional = equity * self.max_position_size_pct * self.leverage
+                notional = equity * max_fraction * self.leverage
                 signal.amount = float(notional / signal.price)
                 logger.info(
                     f"Position size calculated: {signal.amount:.6f} "
-                    f"({self.max_position_size_pct:.0%} of equity, {self.leverage}x leverage)"
+                    f"({max_fraction:.0%} of equity, {self.leverage}x leverage)"
                 )
             else:
                 signal.amount = float(signal.amount)
                 position_value = signal.amount * signal.price
-                max_notional = equity * self.max_position_size_pct * self.leverage
+                max_notional = equity * max_fraction * self.leverage
                 if position_value > max_notional:
                     adjusted_amount = float(max_notional / signal.price)
                     logger.warning(
                         f"Position size adjusted: {signal.amount} -> {adjusted_amount:.6f} "
-                        f"(max {self.max_position_size_pct:.0%} of equity, {self.leverage}x leverage)"
+                        f"(max {max_fraction:.0%} of equity, {self.leverage}x leverage)"
                     )
                     signal.amount = adjusted_amount
 
@@ -256,6 +278,7 @@ class RiskManager:
         if drawdown > self.max_drawdown_pct * 0.5:
             risk_level = "high"
 
+        self._on_signal_approved(signal)
         return RiskCheckResult(
             approved=True,
             reason="Signal approved",

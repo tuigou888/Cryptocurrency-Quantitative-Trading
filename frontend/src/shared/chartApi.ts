@@ -1,28 +1,17 @@
 import axios from 'axios'
-import { token } from './api'
+import { createHttpClient } from './http'
 
-const apiClient = axios.create({
-  baseURL: '/api/v1',
-  timeout: 30000,
-  headers: { 'Content-Type': 'application/json' },
-})
-
-apiClient.interceptors.request.use(config => {
-  if (token.value) config.headers.Authorization = 'Bearer ' + token.value
-  return config
-})
-
-// Retry a transient connection failure once, without re-running response interceptors.
-apiClient.interceptors.response.use(undefined, async (error: unknown) => {
-  if (!axios.isAxiosError(error)) throw error
-  const config = error.config
-  const status = error.response?.status
-  if (
-    !config || config.method !== 'get' || config.signal?.aborted || axios.isCancel(error) ||
-    error.code === 'ECONNABORTED' || (status && ![502, 504].includes(status))
-  ) throw error
-  await new Promise(resolve => setTimeout(resolve, 1000))
-  return axios.request(config)
+const apiClient = createHttpClient('/api/v1', {
+  maxRetries: 1,
+  delayMs: () => 1000,
+  shouldRetry: (error, config) => {
+    if (
+      config.method !== 'get' || config.signal?.aborted ||
+      axios.isCancel(error) || error.code === 'ECONNABORTED'
+    ) return false
+    const status = error.response?.status
+    return !status || status === 502 || status === 504
+  },
 })
 
 apiClient.interceptors.response.use(

@@ -127,6 +127,8 @@ import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
+import { formatSourceText } from '@shared/sourceText';
+import { signTone } from '@shared/format';
 import type { CompareResponse } from '@shared/types';
 
 const chartData = ref<CompareResponse | null>(null);
@@ -136,27 +138,11 @@ const days = ref(60);
 const capital = ref(10000);
 const abortController = new AbortController();
 
-const sourceText = computed(() => {
-  const s = chartData.value?.source;
-  if (!s) return '';
-  const parts: string[] = [];
-  if (s.exchange_name) parts.push(`${s.exchange_name} 公共历史行情 API`);
-  if (s.symbol) parts.push(s.symbol);
-  if (s.timeframe) parts.push(s.timeframe);
-  if (s.bars) parts.push(`${s.bars} 根 K 线`);
-  if (s.start && s.end) {
-    parts.push(`${s.start.slice(0, 16).replace('T', ' ')} ~ ${s.end.slice(0, 16).replace('T', ' ')}`);
-  }
-  return parts.join(' · ');
-});
+const sourceText = computed(() => formatSourceText(chartData.value?.source));
 
 onUnmounted(() => {
   abortController.abort();
 });
-
-function signTone(value: number): 'positive' | 'negative' {
-  return value >= 0 ? 'positive' : 'negative';
-}
 
 async function loadData() {
   loading.value = true;

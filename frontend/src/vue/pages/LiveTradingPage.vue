@@ -264,13 +264,13 @@
             label="未实现盈亏"
             :value="summary?.account?.unrealized_pnl ?? activePosition?.unrealized_pnl ?? 0"
             type="currency"
-            :tone="signTone(Number(summary?.account?.unrealized_pnl ?? activePosition?.unrealized_pnl ?? 0))"
+            :tone="signTone(Number(summary?.account?.unrealized_pnl ?? activePosition?.unrealized_pnl ?? 0), 'default')"
           />
           <MetricCard
             label="当日盈亏"
             :value="summary?.account?.today_pnl ?? Number(status.risk?.daily_pnl || 0)"
             type="currency"
-            :tone="signTone(Number(summary?.account?.today_pnl ?? status.risk?.daily_pnl ?? 0))"
+            :tone="signTone(Number(summary?.account?.today_pnl ?? status.risk?.daily_pnl ?? 0), 'default')"
           />
           <MetricCard
             label="手续费"
@@ -400,11 +400,13 @@ import type {
 } from '@shared/types';
 import { useToast } from '@composables/useToast';
 import {
+  executionModeLabel,
   tradeModeLabel as tradeRecordModeLabel,
   tradeStatusClass,
   tradeStatusLabel,
 } from '@shared/tradeDisplay';
 import { formatHoldingDuration } from '@shared/duration';
+import { createNumberFormatter, formatTime, signTone } from '@shared/format';
 
 const { success, error: showError } = useToast();
 
@@ -574,13 +576,9 @@ const statusStrategyName = computed(() => {
   return '';
 });
 
-const tradeModeLabel = computed(() => {
-  const s = status.value;
-  if (!s) return '-';
-  if (s.dry_run === null || s.dry_run === undefined) return '-';
-  if (s.dry_run) return '本地模拟成交';
-  return s.sandbox === false ? '实盘真实下单' : '模拟盘真实下单';
-});
+const tradeModeLabel = computed(() =>
+  executionModeLabel(status.value?.dry_run, status.value?.sandbox),
+);
 
 const stateDescription = computed(() => {
   const s = status.value;
@@ -624,16 +622,7 @@ function paramLabel(key: string): string {
   return PARAM_LABELS[key] || key.replace(/_/g, ' ');
 }
 
-function signTone(value: number): 'positive' | 'negative' | 'default' {
-  if (value > 0) return 'positive';
-  if (value < 0) return 'negative';
-  return 'default';
-}
-
-function formatNumber(num: number | null | undefined): string {
-  if (num == null) return '--';
-  return num.toLocaleString('en-US', { maximumFractionDigits: 8 });
-}
+const formatNumber = createNumberFormatter(8);
 
 function baseAsset(symbol: string): string {
   return symbol.split('/')[0]?.split(':')[0] || '';
@@ -667,12 +656,6 @@ function formatTradePnl(trade: TradingTrade): string {
   const sign = trade.pnl > 0 ? '+' : '';
   const pct = trade.pnl_pct != null ? ` (${sign}${formatNumber(trade.pnl_pct)}%)` : '';
   return `${sign}${formatNumber(trade.pnl)}${pct}`;
-}
-
-function formatTime(value?: string | null): string {
-  if (!value) return '-';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
 function applyHistoryPage(data: TradingHistoryData | null, mode: 'reset' | 'merge' | 'append') {

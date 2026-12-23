@@ -183,6 +183,7 @@ import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import Icons from '@components/Icons.vue';
 import { exchangeApi, sandboxApi } from '@shared/api';
+import { formatNumber, formatPnl, formatTime } from '@shared/format';
 import type { ExchangeConfig, SandboxBalance, SandboxOrder, SandboxPosition } from '@shared/types';
 import { useToast } from '@composables/useToast';
 
@@ -211,22 +212,6 @@ const abortController = new AbortController();
 onUnmounted(() => {
   abortController.abort();
 });
-
-function formatNumber(num: number | null | undefined): string {
-  return num != null ? num.toLocaleString('en-US') : '--';
-}
-
-function formatTime(value?: string | null): string {
-  if (!value) return '-';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-function formatPnl(pnl: number | null | undefined): string {
-  if (pnl == null) return '--';
-  const sign = pnl >= 0 ? '+' : '-';
-  return `${sign}$${Math.abs(pnl).toFixed(2)}`;
-}
 
 const { signal } = abortController;
 

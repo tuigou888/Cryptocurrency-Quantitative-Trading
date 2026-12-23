@@ -9,7 +9,6 @@ frontend/
 ├── src/
 │   ├── components/       # Shared Vue components
 │   │   ├── QuantChart.vue    # Universal ECharts wrapper
-│   │   ├── PlotlyChart.vue     # Legacy Plotly component
 │   │   ├── Icons.vue           # SVG icon system
 │   │   └── Sidebar.vue         # Navigation
 │   ├── vue/pages/        # Page components
@@ -19,6 +18,9 @@ frontend/
 │   ├── shared/           # API clients & utilities
 │   │   ├── chartApi.ts   # v1 Chart API client
 │   │   ├── api.ts        # Legacy API client
+│   │   ├── http.ts       # Shared axios client, auth and retry
+│   │   ├── format.ts     # Shared number/PnL/time formatters
+│   │   ├── sourceText.ts # Shared data-source labels
 │   │   ├── eventBus.ts   # mitt event bus
 │   │   └── sharedStore.ts # localStorage-backed store
 │   └── styles/

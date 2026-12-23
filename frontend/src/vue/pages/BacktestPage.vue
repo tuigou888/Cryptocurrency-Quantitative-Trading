@@ -164,6 +164,8 @@ import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
 import { chartApi } from '@shared/chartApi';
+import { formatSourceText } from '@shared/sourceText';
+import { formatNumber, formatPnl, signTone } from '@shared/format';
 import type { BundleResponse } from '@shared/types';
 
 const STRATEGY_PARAMS: Record<string, Array<{ key: string; label: string; type: string; min?: number; max?: number; step?: number }>> = {
@@ -209,19 +211,7 @@ onUnmounted(() => {
 
 const currentParams = computed(() => STRATEGY_PARAMS[strategy.value] || []);
 
-const sourceText = computed(() => {
-  const s = bundle.value?.source;
-  if (!s) return '';
-  const parts: string[] = [];
-  if (s.exchange_name) parts.push(`${s.exchange_name} 公共历史行情 API`);
-  if (s.symbol) parts.push(s.symbol);
-  if (s.timeframe) parts.push(s.timeframe);
-  if (s.bars) parts.push(`${s.bars} 根 K 线`);
-  if (s.start && s.end) {
-    parts.push(`${s.start.slice(0, 16).replace('T', ' ')} ~ ${s.end.slice(0, 16).replace('T', ' ')}`);
-  }
-  return parts.join(' · ');
-});
+const sourceText = computed(() => formatSourceText(bundle.value?.source));
 
 const profitFactorTone = computed<'positive' | 'negative' | 'default'>(() => {
   const pf = bundle.value?.metrics?.profit_factor;
@@ -229,23 +219,8 @@ const profitFactorTone = computed<'positive' | 'negative' | 'default'>(() => {
   return pf >= 1 ? 'positive' : 'negative';
 });
 
-function signTone(value: number | null | undefined): 'positive' | 'negative' | 'default' {
-  if (value == null) return 'default';
-  return value >= 0 ? 'positive' : 'negative';
-}
-
 function onStrategyChange() {
   params.value = { ...DEFAULT_PARAMS[strategy.value] };
-}
-
-function formatNumber(num: number | null | undefined): string {
-  return num != null ? num.toLocaleString('en-US') : '--';
-}
-
-function formatPnl(pnl: number | null | undefined): string {
-  if (pnl == null) return '--';
-  const sign = pnl >= 0 ? '+' : '-';
-  return `${sign}$${Math.abs(pnl).toFixed(2)}`;
 }
 
 async function loadBundle() {

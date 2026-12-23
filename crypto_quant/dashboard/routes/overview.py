@@ -7,6 +7,7 @@ import plotly.express as px
 from plotly.subplots import make_subplots
 from flask import Blueprint, jsonify, request
 
+from analytics import compute_monthly_period_returns
 from dashboard.common import run_backtest
 from dashboard.validators import validate_float_param, validate_int_param
 from dashboard.constants import (
@@ -89,13 +90,12 @@ def build_overview_data(days=60, capital=10000):
     )
 
     monthly_data = []
-    if not eq_df.empty and len(eq_df) > 24:
-        eq_df["month"] = pd.to_datetime(eq_df["timestamp"]).dt.to_period("M")
-        monthly = eq_df.groupby("month").agg(
-            start=("equity", "first"), end=("equity", "last")
-        )
-        monthly["pct"] = (monthly["end"] - monthly["start"]) / monthly["start"] * 100
-        monthly = monthly.reset_index()
+    monthly = (
+        compute_monthly_period_returns(result.equity_curve)
+        if not eq_df.empty and len(eq_df) > 24
+        else None
+    )
+    if monthly is not None and not monthly.empty:
         monthly["label"] = monthly["month"].astype(str)
         colors = [color_pct(r) for r in monthly["pct"]]
         fig_month = go.Figure(

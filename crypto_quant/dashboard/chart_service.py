@@ -10,24 +10,26 @@ from strategy.ma_cross import MACrossStrategy  # noqa: F401 - triggers auto-regi
 from strategy.rsi import RSIStrategy  # noqa: F401
 from strategy.grid import GridStrategy  # noqa: F401
 from strategy.macd import MACDStrategy  # noqa: F401
-from backtest.engine import BacktestEngine, BacktestResult
+from backtest.engine import BacktestResult
 from config.settings import settings
 from config.constants import TradingConstants
 from dashboard.constants import finite_round
+from analytics import (
+    build_chart_payload,
+    compute_backtest_risk,
+    compute_drawdown_series,
+    compute_monthly_period_returns,
+)
 
 
 def _make_response(chart_type: str, title: str, x_axis: dict, series: list,
                    subtitle: str = "", annotations: list = None) -> dict:
     return {
         "code": 0,
-        "data": {
-            "chart_type": chart_type,
-            "title": title,
-            "subtitle": subtitle,
-            "x_axis": x_axis,
-            "series": series,
-            "annotations": annotations or [],
-        },
+        "data": build_chart_payload(
+            chart_type, title, x_axis, series,
+            subtitle=subtitle, annotations=annotations,
+        ),
         "message": "ok",
     }
 
@@ -101,7 +103,7 @@ def build_drawdown(result: BacktestResult) -> dict:
     if eq_df.empty:
         return _make_response("drawdown", "回撤曲线", {"type": "datetime", "data": []}, [])
 
-    eq_df["drawdown_pct"] = (eq_df["equity"] - eq_df["equity"].cummax()) / eq_df["equity"].cummax() * 100
+    eq_df["drawdown_pct"] = compute_drawdown_series(eq_df["equity"])
 
     timestamps = eq_df["timestamp"].apply(_fmt_ts).tolist()
     dd_values = [round(d, 2) for d in eq_df["drawdown_pct"].tolist()]
@@ -142,11 +144,11 @@ def build_monthly_returns_heatmap(result: BacktestResult) -> dict:
         return _make_response("monthly_heatmap", "月度收益热力图", {"type": "category", "data": []}, [],
                               subtitle="数据不足，需要至少24条记录")
 
-    eq_df["timestamp"] = pd.to_datetime(eq_df["timestamp"])
-    eq_df["month"] = eq_df["timestamp"].dt.to_period("M")
-    monthly = eq_df.groupby("month").agg(start=("equity", "first"), end=("equity", "last"))
-    monthly["pct"] = ((monthly["end"] - monthly["start"]) / monthly["start"] * 100).round(2)
-    monthly = monthly.reset_index()
+    monthly = compute_monthly_period_returns(result.equity_curve)
+    if monthly.empty:
+        return _make_response("monthly_heatmap", "月度收益热力图", {"type": "category", "data": []}, [],
+                              subtitle="数据不足，需要至少24条记录")
+    monthly["pct"] = monthly["pct"].round(2)
 
     years = sorted(set(m.start_time.year for m in monthly["month"]))
     months = list(range(1, 13))
@@ -330,29 +332,20 @@ def build_kline_chart(ohlcv_df: pd.DataFrame, symbol: str = TradingConstants.DEF
 
 
 def build_compare_charts(days: int = 60, capital: float = 10000, df=None) -> dict:
-    from dashboard.common import fetch_real_market_data, market_data_source
+    from dashboard.common import market_data_source
+    from dashboard.services import run_strategy_comparison
 
-    if df is None:
-        df = fetch_real_market_data(days)
-    results = {}
-    for sid, info in StrategyRegistry.list_all().items():
-        strat = info["cls"]()
-        strat.set_param("symbol", TradingConstants.DEFAULT_SYMBOL)
-        engine = BacktestEngine(strat, df.copy(), initial_capital=capital)
-        results[sid] = engine.run()
-
-    compare_list = []
-    for sid, r in results.items():
-        compare_list.append({
-            "id": sid,
-            "name": StrategyRegistry.get_info(sid)["name"],
-            "total_return_pct": round(r.total_return_pct, 2),
-            "sharpe_ratio": round(r.sharpe_ratio, 2),
-            "max_drawdown_pct": round(r.max_drawdown_pct, 2),
-            "win_rate": round(r.win_rate, 1),
-            "profit_factor": finite_round(r.profit_factor),
-            "total_trades": r.total_trades,
-        })
+    results, compare_list, df = run_strategy_comparison(days, capital, df)
+    compare_list = [
+        {
+            key: row[key]
+            for key in (
+                "id", "name", "total_return_pct", "sharpe_ratio",
+                "max_drawdown_pct", "win_rate", "profit_factor", "total_trades",
+            )
+        }
+        for row in compare_list
+    ]
 
     names = [c["name"] for c in compare_list]
 
@@ -396,8 +389,9 @@ def build_compare_charts(days: int = 60, capital: float = 10000, df=None) -> dic
     for sid, r in results.items():
         eq_df = pd.DataFrame(r.equity_curve)
         if not eq_df.empty:
+            name = next((c["name"] for c in compare_list if c["id"] == sid), sid)
             eq_series.append({
-                "name": StrategyRegistry.get_info(sid)["name"],
+                "name": name,
                 "type": "line",
                 "data": [round(e, 4) for e in eq_df["equity"].tolist()],
                 "smooth": True,
@@ -445,8 +439,8 @@ def build_compare_charts(days: int = 60, capital: float = 10000, df=None) -> dic
 
 
 def build_risk_charts(result: BacktestResult) -> dict:
-    eq_df = pd.DataFrame(result.equity_curve)
-    if eq_df.empty:
+    risk = compute_backtest_risk(result)
+    if risk is None:
         return {
             "equity_chart": {},
             "drawdown_chart": {},
@@ -454,42 +448,9 @@ def build_risk_charts(result: BacktestResult) -> dict:
             "rolling_sharpe_chart": {},
         }
 
-    eq_df["timestamp"] = pd.to_datetime(eq_df["timestamp"])
-    eq_df.set_index("timestamp", inplace=True)
-    eq_df["returns"] = eq_df["equity"].pct_change()
-    eq_df["drawdown_pct"] = (eq_df["equity"] - eq_df["equity"].cummax()) / eq_df["equity"].cummax() * 100
-
-    daily_returns = eq_df["returns"].dropna().resample("D").sum()
-    var_95 = daily_returns.quantile(0.05) if len(daily_returns) > 0 else 0
-    cvar_95 = daily_returns[daily_returns <= var_95].mean() if len(daily_returns) > 0 and var_95 < 0 else 0
-    volatility = daily_returns.std() * np.sqrt(365) * 100 if len(daily_returns) > 1 else 0
-    sortino = (daily_returns.mean() / daily_returns[daily_returns < 0].std() * np.sqrt(365)) \
-        if len(daily_returns[daily_returns < 0]) > 1 else 0
-    calmar = (result.total_return_pct / result.max_drawdown_pct) if result.max_drawdown_pct > 0 else 0
-
-    risk_metrics = [
-        {"metric": "最大回撤", "value": f"-{result.max_drawdown_pct:.2f}%"},
-        {"metric": "VaR (95%)", "value": f"{var_95 * 100:.2f}%"},
-        {"metric": "CVaR / 期望损失 (95%)", "value": f"{cvar_95 * 100:.2f}%"},
-        {"metric": "年化波动率", "value": f"{volatility:.2f}%"},
-        {"metric": "夏普比率", "value": f"{result.sharpe_ratio:.2f}"},
-        {"metric": "Sortino比率", "value": f"{sortino:.2f}"},
-        {"metric": "Calmar比率", "value": f"{calmar:.2f}"},
-        {"metric": "日均收益率", "value": f"{daily_returns.mean() * 100:.4f}%"},
-        {"metric": "日均波动率", "value": f"{daily_returns.std() * 100:.4f}%"},
-        {"metric": "最大单日亏损", "value": f"{daily_returns.min() * 100:.2f}%"},
-        {"metric": "最大单日盈利", "value": f"{daily_returns.max() * 100:.2f}%"},
-        {"metric": "正收益天数占比", "value": f"{(daily_returns > 0).mean() * 100:.1f}%"},
-    ]
-
     charts = {
-        "summary": {
-            "max_drawdown_pct": round(result.max_drawdown_pct, 2),
-            "var_95": round(var_95 * 100, 2),
-            "cvar_95": round(cvar_95 * 100, 2),
-            "volatility": round(volatility, 2),
-        },
-        "risk_metrics": risk_metrics,
+        "summary": risk["summary"],
+        "risk_metrics": risk["risk_metrics"],
     }
 
     charts["equity_chart"] = build_equity_curve(
@@ -497,7 +458,7 @@ def build_risk_charts(result: BacktestResult) -> dict:
     )
     charts["drawdown_chart"] = build_drawdown(result)
 
-    returns = eq_df["returns"].dropna()
+    returns = risk["returns"]
     if len(returns) > 0:
         hist, bin_edges = np.histogram(returns * 100, bins=50)
         bin_centers = [round((bin_edges[i] + bin_edges[i + 1]) / 2, 4) for i in range(len(hist))]
@@ -518,8 +479,7 @@ def build_risk_charts(result: BacktestResult) -> dict:
         charts["return_dist_chart"] = {}
 
     if len(returns) > 30:
-        rolling_sharpe = returns.rolling(30).mean() / returns.rolling(30).std() * np.sqrt(365 * 24)
-        valid = rolling_sharpe[30:]
+        valid = risk["rolling_valid"]
         charts["rolling_sharpe_chart"] = _make_response(
             "rolling_sharpe", "滚动夏普比率",
             {"type": "datetime", "data": [d.isoformat() if hasattr(d, "isoformat") else str(d) for d in valid.index]},

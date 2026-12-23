@@ -2,47 +2,18 @@ import pandas as pd
 import plotly.graph_objects as go
 from flask import Blueprint, jsonify, request
 
-from backtest.engine import BacktestEngine
-from strategy.registry import StrategyRegistry
-from config.constants import TradingConstants
-from dashboard.constants import DARK_LAYOUT, DARK_MARGIN, fig_to_json, color_pct, finite_round
+from dashboard.constants import DARK_LAYOUT, DARK_MARGIN, fig_to_json, color_pct
+from dashboard.services import run_strategy_comparison
 from dashboard.validators import validate_float_param, validate_int_param
 
 bp = Blueprint("compare", __name__)
 
 
 def build_compare_data(days=60, capital=10000):
-    from dashboard.common import fetch_real_market_data
-
-    df = fetch_real_market_data(days)
-    results = {}
-    strategies = StrategyRegistry.list_all()
-    for sid, info in strategies.items():
-        strat = info["cls"]()
-        strat.set_param("symbol", TradingConstants.DEFAULT_SYMBOL)
-        engine = BacktestEngine(strat, df.copy(), initial_capital=capital)
-        results[sid] = engine.run()
-
-    compare = []
-    for sid, r in results.items():
-        compare.append(
-            {
-                "id": sid,
-                "name": strategies[sid]["name"],
-                "total_return_pct": round(r.total_return_pct, 2),
-                "sharpe_ratio": round(r.sharpe_ratio, 2),
-                "max_drawdown_pct": round(r.max_drawdown_pct, 2),
-                "win_rate": round(r.win_rate, 1),
-                "profit_factor": finite_round(r.profit_factor),
-                "total_trades": r.total_trades,
-                "winning_trades": r.winning_trades,
-                "losing_trades": r.losing_trades,
-                "avg_profit": round(r.avg_profit, 2),
-                "avg_loss": round(r.avg_loss, 2),
-            }
-        )
-
+    results, compare, _ = run_strategy_comparison(days, capital)
     names = [c["name"] for c in compare]
+    names_by_id = {c["id"]: c["name"] for c in compare}
+
     fig_ret = go.Figure(
         go.Bar(
             x=names,
@@ -77,7 +48,7 @@ def build_compare_data(days=60, capital=10000):
                 go.Scatter(
                     x=eq_df["timestamp"],
                     y=eq_df["equity"],
-                    name=strategies[sid]["name"],
+                    name=names_by_id[sid],
                     line=dict(width=2),
                 )
             )

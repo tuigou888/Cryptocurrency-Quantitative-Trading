@@ -15,9 +15,10 @@ Cryptocurrency-Quantitative-Trading/
 │   ├── execution/                   # Order execution
 │   ├── portfolio/                   # Portfolio tracking
 │   ├── dashboard/                   # Flask web dashboard
-│   │   ├── app.py                   # Flask app + legacy Plotly routes
+│   │   ├── app.py                   # Flask app + API routes
 │   │   ├── common.py                # Shared utilities (backtest, data fetch)
 │   │   ├── chart_service.py         # Standardized chart JSON generator
+│   │   ├── services.py              # Shared backtest/comparison services
 │   │   └── chart_api.py             # v1 REST API (ECharts-ready JSON)
 │   ├── core/                        # Trading core
 │   ├── notification/                # Notifications
@@ -27,7 +28,6 @@ Cryptocurrency-Quantitative-Trading/
 │   ├── src/
 │   │   ├── components/              # Shared components
 │   │   │   ├── QuantChart.vue       # ECharts universal chart component
-│   │   │   ├── PlotlyChart.vue      # Legacy Plotly component (retained)
 │   │   │   ├── Icons.vue            # SVG icon system
 │   │   │   ├── MetricCard.vue       # Metric cards
 │   │   │   └── Sidebar.vue          # Navigation sidebar
@@ -40,6 +40,9 @@ Cryptocurrency-Quantitative-Trading/
 │   │   ├── shared/                  # Shared modules
 │   │   │   ├── api.ts               # Legacy API client
 │   │   │   ├── chartApi.ts          # v1 Chart API client
+│   │   │   ├── http.ts              # Shared axios client, auth and retry
+│   │   │   ├── format.ts            # Shared number/PnL/time formatters
+│   │   │   ├── sourceText.ts        # Shared data-source labels
 │   │   │   ├── eventBus.ts          # Event bus
 │   │   │   └── sharedStore.ts       # Shared store
 │   │   └── styles/
@@ -166,7 +169,8 @@ Open `http://localhost:3000/demo.html` for a standalone ECharts demo (no Vue fra
 
 ## API Endpoints
 
-### Legacy API (Plotly JSON)
+### Legacy API (Plotly JSON compatibility adapter)
+The legacy routes share the same analytics/services implementation as v1 and are kept for external consumers only; the Vue frontend uses v1.
 - `GET /api/overview` - Dashboard overview
 - `POST /api/backtest` - Run backtest
 - `GET /api/compare` - Strategy comparison

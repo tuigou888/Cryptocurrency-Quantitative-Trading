@@ -446,35 +446,3 @@ export interface DashboardSummary {
   trades: TradingTrade[]
   updated_at: string
 }
-
-// ==================== Backtest Types ====================
-
-export interface BacktestParams {
-  strategy: string
-  symbol: string
-  days: number
-  capital: number
-  commission: number
-  slippage: number
-  params: Record<string, unknown>
-}
-
-// ==================== System Config Types ====================
-
-export interface SystemConfigData {
-  [key: string]: unknown
-}
-
-// ==================== Plotly Window Declaration ====================
-
-declare global {
-  interface Window {
-    Plotly: {
-      newPlot: (el: HTMLElement, data: unknown[], layout: unknown, config?: unknown) => Promise<void>
-      react: (el: HTMLElement, data: unknown[], layout: unknown, config?: unknown) => Promise<void>
-      purge: (el: HTMLElement) => void
-    }
-  }
-}
-
-export {}

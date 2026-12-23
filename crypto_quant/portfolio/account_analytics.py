@@ -11,12 +11,21 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from analytics import (
+    annualized_sharpe,
+    build_chart_payload,
+    compute_drawdown_series,
+    filter_compatible_snapshots,
+)
 from data.storage import DataStorage
 from exchange.config_manager import get_exchange_config, list_exchange_configs
 from portfolio import account_service
 
 
-def resolve_account_config(config_id: Optional[str] = None) -> Optional[dict]:
+def resolve_account_config(
+    config_id: Optional[str] = None,
+    storage: Optional[DataStorage] = None,
+) -> Optional[dict]:
     """Return the requested config, or the active/primary exchange config."""
     if config_id:
         return get_exchange_config(config_id)
@@ -24,7 +33,7 @@ def resolve_account_config(config_id: Optional[str] = None) -> Optional[dict]:
     if not configs:
         return None
     try:
-        latest = DataStorage().get_latest_equity_config_id()
+        latest = (storage or DataStorage()).get_latest_equity_config_id()
     except Exception:
         latest = None
     if latest and any(c.get("id") == latest for c in configs):
@@ -71,22 +80,13 @@ def _build_equity_series(
         snapshots = []
 
     current_init = float(snapshot.get("initial_equity") or 0)
-    allowed_drift = max(1.0, current_init * 0.05) if current_init > 0 else 0.0
 
     # Keep the latest contiguous run whose initial-equity baseline matches the
     # live snapshot. Older snapshots recorded under a different baseline are
     # excluded so the curve never mixes incompatible account readings.
-    stable_reversed: List[Dict[str, Any]] = []
-    for item in reversed(snapshots):
-        initial = float(item.get("initial_equity") or 0)
-        if (
-            allowed_drift
-            and initial > 0
-            and abs(initial - current_init) > allowed_drift
-        ):
-            break
-        stable_reversed.append(item)
-    stable = list(reversed(stable_reversed))
+    stable = filter_compatible_snapshots(
+        snapshots, current_init, contiguous=True,
+    )
 
     now = datetime.now()
     cutoff = now - timedelta(days=max(1, int(days)))
@@ -144,14 +144,10 @@ def _account_source(cfg: dict, snapshot: Dict[str, Any], **extra) -> dict:
 
 def _chart_response(chart_type: str, title: str, x_axis: dict, series: list,
                     subtitle: str = "", annotations: Optional[list] = None) -> dict:
-    return {
-        "chart_type": chart_type,
-        "title": title,
-        "subtitle": subtitle,
-        "x_axis": x_axis,
-        "series": series,
-        "annotations": annotations or [],
-    }
+    return build_chart_payload(
+        chart_type, title, x_axis, series,
+        subtitle=subtitle, annotations=annotations,
+    )
 
 
 def build_account_risk(
@@ -201,11 +197,7 @@ def build_account_risk(
 
     timestamps = [_iso(ts) for ts, _ in series]
     equities = [float(eq) for _, eq in series]
-    peak = 0.0
-    drawdowns: List[float] = []
-    for equity in equities:
-        peak = max(peak, equity)
-        drawdowns.append(round((equity - peak) / peak * 100, 4) if peak > 0 else 0.0)
+    drawdowns = [round(value, 4) for value in compute_drawdown_series(equities)]
     max_drawdown = abs(min(drawdowns)) if drawdowns else 0.0
 
     median_seconds = float(np.median(durations))
@@ -224,7 +216,7 @@ def build_account_risk(
     downside = ret_arr[ret_arr < 0]
     downside_std = float(np.std(downside, ddof=1)) if len(downside) > 1 else 0.0
     volatility = std_return * scale * 100.0
-    sharpe = (mean_return / std_return * scale) if std_return > 0 else 0.0
+    sharpe = annualized_sharpe(ret_arr, periods_per_year) or 0.0
     sortino = (mean_return / downside_std * scale) if downside_std > 0 else 0.0
     calmar = (
         (float(snapshot.get("total_return_pct") or 0) / max_drawdown)
@@ -434,27 +426,25 @@ def build_account_monthly_returns(
         points.append({"x": str(int(month)), "y": year, "value": pct})
 
     if not points:
-        return {
-            "chart_type": "monthly_heatmap",
-            "title": "账户月度收益热力图",
-            "subtitle": "OKX 账户权益快照不足，至少需要同一月份内 2 个账户快照",
-            "x_axis": {"type": "category", "data": x_axis_data},
-            "series": [],
-            "annotations": [],
+        payload = build_chart_payload(
+            "monthly_heatmap", "账户月度收益热力图",
+            {"type": "category", "data": x_axis_data}, [],
+            subtitle="OKX 账户权益快照不足，至少需要同一月份内 2 个账户快照",
+        )
+        payload.update({
             "source": source,
             "insufficient_data": True,
             "snapshot": _snapshot_summary(snapshot),
-        }
+        })
+        return payload
 
     max_abs = max(abs(p["value"]) for p in points)
     min_pct = min(p["value"] for p in points)
     max_pct = max(p["value"] for p in points)
-    return {
-        "chart_type": "monthly_heatmap",
-        "title": "账户月度收益热力图",
-        "subtitle": f"收益范围: {min_pct:.2f}% ~ {max_pct:.2f}% (基于 OKX 实际账户权益快照)",
-        "x_axis": {"type": "category", "data": x_axis_data},
-        "series": [{
+    payload = build_chart_payload(
+        "monthly_heatmap", "账户月度收益热力图",
+        {"type": "category", "data": x_axis_data},
+        [{
             "name": "账户月度收益率",
             "type": "heatmap",
             "data": points,
@@ -464,13 +454,17 @@ def build_account_monthly_returns(
                 "itemStyle": {"shadowBlur": 10, "shadowColor": "rgba(0,0,0,0.5)"},
             },
         }],
-        "annotations": [{
+        subtitle=f"收益范围: {min_pct:.2f}% ~ {max_pct:.2f}% (基于 OKX 实际账户权益快照)",
+        annotations=[{
             "type": "visualMap",
             "min": round(-max_abs, 2),
             "max": round(max_abs, 2),
             "inRange": {"color": ["#ff4757", "#2a2a4a", "#00d4aa"]},
         }],
+    )
+    payload.update({
         "source": source,
         "insufficient_data": False,
         "snapshot": _snapshot_summary(snapshot),
-    }
+    })
+    return payload

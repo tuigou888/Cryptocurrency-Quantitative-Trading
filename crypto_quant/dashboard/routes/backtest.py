@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from flask import Blueprint, jsonify, request
 
+from analytics import compute_drawdown_series
 from dashboard.common import MarketDataUnavailable, run_backtest
 from dashboard.constants import (
     DARK_LAYOUT,
@@ -66,11 +67,7 @@ def build_backtest_data(strategy_id, days, capital, commission, slippage, params
     )
 
     if not eq_df.empty:
-        eq_df["drawdown"] = (
-            (eq_df["equity"] - eq_df["equity"].cummax())
-            / eq_df["equity"].cummax()
-            * 100
-        )
+        eq_df["drawdown"] = compute_drawdown_series(eq_df["equity"])
         fig_dd = go.Figure()
         fig_dd.add_trace(
             go.Scatter(

@@ -1,36 +1,18 @@
-import { ref } from 'vue';
-import axios from 'axios';
-import type { ExchangeConfig, SandboxBalance, SandboxOrder, SandboxPosition, BacktestParams, ExchangeCreateData, OrderData, SystemConfigData, TradingStrategyInfo, TradingStatusData, TradingStartData, TradingHistoryData, DashboardSummary } from './types';
-import type { AxiosError } from 'axios';
+import { createHttpClient, storeToken, token } from './http';
+import type { ExchangeConfig, SandboxBalance, SandboxOrder, SandboxPosition, ExchangeCreateData, OrderData, TradingStrategyInfo, TradingStatusData, TradingStartData, TradingHistoryData, DashboardSummary } from './types';
 
-const apiClient = axios.create({
-  baseURL: '/api',
-  timeout: 30000,
-  headers: {
-    'Content-Type': 'application/json',
+export { token } from './http';
+
+const apiClient = createHttpClient('/api', {
+  maxRetries: 3,
+  delayMs: attempt => 1000 * 2 ** attempt,
+  shouldRetry: (error, config) => {
+    // Only retry GET/HEAD requests on network or 5xx errors.
+    if (config.method !== 'get' && config.method !== 'head') return false;
+    const status = error.response?.status;
+    return !status || status >= 500;
   },
 });
-
-const TOKEN_STORAGE_KEY = 'cryptoquant-auth-token';
-
-function readStoredToken(): string {
-  try {
-    return sessionStorage.getItem(TOKEN_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function storeToken(value: string) {
-  try {
-    if (value) sessionStorage.setItem(TOKEN_STORAGE_KEY, value);
-    else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-  } catch {
-    /* sessionStorage may be unavailable */
-  }
-}
-
-export const token = ref(readStoredToken());
 
 export async function login(password: string) {
   const result = await apiClient.post<unknown, { token: string }>('/auth/login', {
@@ -45,43 +27,7 @@ export function logout() {
   storeToken('');
 }
 
-apiClient.interceptors.request.use(config => {
-  if (token.value) config.headers.Authorization = 'Bearer ' + token.value;
-  return config;
-});
-
-// 响应拦截器 - 重试逻辑 (先注册，后执行)
-const MAX_RETRIES = 3;
-const RETRY_DELAY_BASE = 1000; // ms
-
-apiClient.interceptors.response.use(
-  (response) => response,
-  async (error: AxiosError) => {
-    const config = error.config;
-    if (!config) return Promise.reject(error);
-
-    // Only retry GET/HEAD requests
-    if (config.method !== 'get' && config.method !== 'head') {
-      return Promise.reject(error);
-    }
-
-    let lastError: unknown = error;
-    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-      if (!axios.isAxiosError(lastError) || config.signal?.aborted) break;
-      const status = lastError.response?.status;
-      if (status && status < 500) break;
-      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_BASE * 2 ** attempt));
-      try {
-        return await axios.request(config);
-      } catch (retryError) {
-        lastError = retryError;
-      }
-    }
-    throw lastError;
-  }
-);
-
-// 响应拦截器 - 数据转换 (后注册，先执行)
+// 响应拦截器 - 数据转换
 apiClient.interceptors.response.use(
   (response) => {
     const data = response.data;
@@ -96,31 +42,6 @@ apiClient.interceptors.response.use(
     return Promise.reject(error.response?.data || { error: error.message });
   }
 );
-
-// ==================== 概览 API ====================
-export const overviewApi = {
-  getOverview: (signal?: AbortSignal) => apiClient.get('/overview', { signal }),
-};
-
-// ==================== 回测 API ====================
-export const backtestApi = {
-  runBacktest: (params: BacktestParams, signal?: AbortSignal) => apiClient.post('/backtest', params, { signal }),
-};
-
-// ==================== 策略对比 API ====================
-export const compareApi = {
-  getComparison: (signal?: AbortSignal) => apiClient.get('/compare', { signal }),
-};
-
-// ==================== 风险分析 API ====================
-export const riskApi = {
-  getRiskAnalysis: (signal?: AbortSignal) => apiClient.get('/risk', { signal }),
-};
-
-// ==================== 实时交易 API ====================
-export const liveApi = {
-  getLiveData: (strategy: string, signal?: AbortSignal) => apiClient.get(`/live?strategy=${strategy}`, { signal }),
-};
 
 // ==================== 交易所配置 API ====================
 export const exchangeApi = {
@@ -167,21 +88,9 @@ export const tradingApi = {
     apiClient.post<unknown, TradingStatusData>('/trading/stop', {}, { signal }),
 };
 
-// ==================== 系统配置 API ====================
-export const configApi = {
-  getSystemConfig: (signal?: AbortSignal) => apiClient.get('/config', { signal }),
-  updateSystemConfig: (data: SystemConfigData, signal?: AbortSignal) => apiClient.post('/config', data, { signal }),
-};
-
 export default {
-  overview: overviewApi,
-  backtest: backtestApi,
-  compare: compareApi,
-  risk: riskApi,
-  live: liveApi,
   exchange: exchangeApi,
   sandbox: sandboxApi,
   trading: tradingApi,
   dashboard: dashboardApi,
-  config: configApi,
 };

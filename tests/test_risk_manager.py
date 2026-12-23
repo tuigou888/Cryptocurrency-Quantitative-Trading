@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "crypto_quant"))
 
 from strategy.base import Signal, SignalType
 from risk.manager import RiskManager, RiskCheckResult
+from risk.enhanced_manager import EnhancedRiskManager
 
 
 class TestRiskManager:
@@ -111,3 +112,48 @@ class TestRiskManager:
         assert signal.take_profit is not None
         assert signal.stop_loss < 50000
         assert signal.take_profit > 50000
+
+
+class TestEnhancedRiskManagerInheritedFlow:
+    def test_close_signal_bypasses_entry_limits(self):
+        rm = EnhancedRiskManager()
+        rm._daily_start_equity = 10000
+        rm._daily_pnl = -5000
+        rm.emergency_stop = True
+        signal = Signal(signal_type=SignalType.CLOSE_LONG, symbol="BTC/USDT", price=50000)
+        result = rm.check_signal(signal, equity=4000)
+        assert result.approved is True
+        assert "Closing" in result.reason
+
+    def test_open_orders_limit_blocks_entry(self):
+        rm = EnhancedRiskManager(config={"max_open_orders": 1})
+        rm.update_open_orders(1)
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT", price=50000, amount=0.001)
+        result = rm.check_signal(signal, equity=10000)
+        assert result.approved is False
+        assert "Max open orders" in result.reason
+
+    def test_kelly_sizes_entry_below_cap(self):
+        rm = EnhancedRiskManager(config={"kelly_fraction": 0.25})
+        for _ in range(6):
+            rm._trade_outcomes.append({"symbol": "BTC/USDT", "pnl": 100, "pnl_pct": 0.02})
+        for _ in range(4):
+            rm._trade_outcomes.append({"symbol": "BTC/USDT", "pnl": -100, "pnl_pct": -0.02})
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT", price=50000)
+        result = rm.check_signal(signal, equity=10000)
+        assert result.approved is True
+        # Kelly = 0.2, capped at max_position_size_pct (0.1), then scaled by
+        # kelly_fraction (0.25) -> 0.025 of equity.
+        assert signal.amount == pytest.approx(10000 * 0.025 / 50000)
+
+    def test_no_equity_failures_open_circuit_breaker(self):
+        rm = EnhancedRiskManager()
+        for _ in range(5):
+            signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT", price=50000)
+            result = rm.check_signal(signal, equity=0)
+            assert result.approved is False
+        assert rm._circuit_breaker.state.value == "open"
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT", price=50000)
+        result = rm.check_signal(signal, equity=10000)
+        assert result.approved is False
+        assert "Circuit breaker" in result.reason

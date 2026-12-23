@@ -258,12 +258,21 @@ import MetricCard from '@components/MetricCard.vue';
 import Icons from '@components/Icons.vue';
 import { dashboardApi } from '@shared/api';
 import {
+  executionModeLabel,
   tradeModeLabel as tradeRecordModeLabel,
   tradeStatusClass,
   tradeStatusLabel,
 } from '@shared/tradeDisplay';
 import type { DashboardSummary } from '@shared/types';
 import { formatHoldingDuration } from '@shared/duration';
+import {
+  createNumberFormatter,
+  formatSignedMoney,
+  formatSignedPercent,
+  formatTime,
+  signClass,
+  signTone,
+} from '@shared/format';
 
 const loading = ref(true);
 const summary = ref<DashboardSummary | null>(null);
@@ -274,57 +283,18 @@ const abortController = new AbortController();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 
-function formatHolding(openedAt?: string | null): string {
-  return formatHoldingDuration(openedAt, nowTick.value) ?? '--';
-}
+const formatHolding = (openedAt?: string | null): string =>
+  formatHoldingDuration(openedAt, nowTick.value) ?? '--';
+const formatNumber = createNumberFormatter(6);
 
-const tradeModeLabel = computed(() => {
-  const s = summary.value;
-  if (!s || s.dry_run == null) return '-';
-  if (s.dry_run) return '本地模拟成交';
-  return s.sandbox === false ? '实盘真实下单' : '模拟盘真实下单';
-});
+const tradeModeLabel = computed(() =>
+  executionModeLabel(summary.value?.dry_run, summary.value?.sandbox),
+);
 
 const lastUpdatedText = computed(() => {
   if (!lastUpdated.value) return '';
   return lastUpdated.value.toLocaleTimeString('zh-CN', { hour12: false });
 });
-
-function signTone(value: number | null | undefined): 'positive' | 'negative' | 'default' {
-  if (value == null) return 'default';
-  return value >= 0 ? 'positive' : 'negative';
-}
-
-function signClass(value: number | null | undefined): string {
-  if (value == null) return '';
-  if (value > 0) return 'positive';
-  if (value < 0) return 'negative';
-  return '';
-}
-
-function formatNumber(value: number | null | undefined): string {
-  if (value == null) return '--';
-  return value.toLocaleString('en-US', { maximumFractionDigits: 6 });
-}
-
-function formatSignedMoney(value: number): string {
-  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
-  return `${sign}$${Math.abs(value).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
-function formatSignedPercent(value: number): string {
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
-}
-
-function formatTime(value?: string | null): string {
-  if (!value) return '-';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 async function loadData(options: { silent?: boolean } = {}) {
   if (!options.silent) loading.value = true;

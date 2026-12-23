@@ -12,11 +12,19 @@ from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, jsonify
 
+from analytics import (
+    annualized_sharpe,
+    build_chart_payload,
+    compute_drawdown_series,
+    compute_max_drawdown_pct,
+    filter_compatible_snapshots,
+)
 from dashboard.auth import require_auth
 from dashboard.trading_control import controller
 from data.storage import DataStorage
-from exchange.config_manager import get_exchange_config, list_exchange_configs
+from exchange.config_manager import get_exchange_config
 from portfolio import account_service
+from portfolio.account_analytics import resolve_account_config
 from utils.logger import logger
 
 bp = Blueprint("dashboard", __name__)
@@ -52,12 +60,10 @@ def _build_equity_chart(
             "y": _round(initial_equity, 2),
             "text": f"初始权益 ${initial_equity:,.0f}",
         })
-    return {
-        "chart_type": "equity_curve",
-        "title": "账户权益曲线",
-        "subtitle": f"共 {len(snapshots)} 个实际账户快照",
-        "x_axis": {"type": "datetime", "data": timestamps},
-        "series": [{
+    return build_chart_payload(
+        "equity_curve", "账户权益曲线",
+        {"type": "datetime", "data": timestamps},
+        [{
             "name": "账户权益",
             "type": "line",
             "data": equities,
@@ -66,8 +72,9 @@ def _build_equity_chart(
             "lineStyle": {"color": "#00d4aa", "width": 2},
             "areaStyle": {"color": "rgba(0,212,170,0.08)"},
         }],
-        "annotations": annotations,
-    }
+        subtitle=f"共 {len(snapshots)} 个实际账户快照",
+        annotations=annotations,
+    )
 
 
 def _build_drawdown_chart(snapshots: List[Dict[str, Any]]) -> Optional[dict]:
@@ -75,17 +82,11 @@ def _build_drawdown_chart(snapshots: List[Dict[str, Any]]) -> Optional[dict]:
         return None
     timestamps = [s.get("timestamp") or "" for s in snapshots]
     equities = [float(s.get("total_equity") or 0) for s in snapshots]
-    peak = 0.0
-    drawdowns = []
-    for equity in equities:
-        peak = max(peak, equity)
-        drawdowns.append(round((equity - peak) / peak * 100, 2) if peak > 0 else 0.0)
-    return {
-        "chart_type": "drawdown",
-        "title": "账户回撤曲线",
-        "subtitle": f"最大回撤 {min(drawdowns):.2f}%" if drawdowns else "",
-        "x_axis": {"type": "datetime", "data": timestamps},
-        "series": [{
+    drawdowns = [round(value, 2) for value in compute_drawdown_series(equities)]
+    return build_chart_payload(
+        "drawdown", "账户回撤曲线",
+        {"type": "datetime", "data": timestamps},
+        [{
             "name": "回撤",
             "type": "line",
             "data": drawdowns,
@@ -93,19 +94,13 @@ def _build_drawdown_chart(snapshots: List[Dict[str, Any]]) -> Optional[dict]:
             "lineStyle": {"color": "#ff4757", "width": 1.5},
             "areaStyle": {"color": "rgba(255,71,87,0.15)", "origin": "start"},
         }],
-        "annotations": [],
-    }
+        subtitle=f"最大回撤 {min(drawdowns):.2f}%" if drawdowns else "",
+        annotations=[],
+    )
 
 
 def _compute_drawdown_pct(equities: List[float]) -> float:
-    peak = 0.0
-    max_dd = 0.0
-    for equity in equities:
-        peak = max(peak, equity)
-        if peak > 0:
-            dd = (peak - equity) / peak * 100
-            max_dd = max(max_dd, dd)
-    return max_dd
+    return compute_max_drawdown_pct(equities)
 
 
 def _compute_sharpe(snapshots: List[Dict[str, Any]]) -> Optional[float]:
@@ -124,32 +119,15 @@ def _compute_sharpe(snapshots: List[Dict[str, Any]]) -> Optional[float]:
     for prev, cur in zip(days, days[1:]):
         if daily[prev] > 0:
             returns.append(daily[cur] / daily[prev] - 1)
-    if len(returns) < 2:
-        return None
-    mean = sum(returns) / len(returns)
-    variance = sum((r - mean) ** 2 for r in returns) / (len(returns) - 1)
-    std = math.sqrt(variance)
-    if std <= 0:
-        return None
-    return round(mean / std * math.sqrt(365), 2)
+    sharpe = annualized_sharpe(returns, 365)
+    return round(sharpe, 2) if sharpe is not None else None
 
 
 def _active_config_id(live_status: Dict[str, Any], storage: DataStorage) -> Optional[str]:
     if live_status.get("config_id"):
         return live_status["config_id"]
-    latest = storage.get_latest_equity_config_id()
-    configs = list_exchange_configs()
-    if latest and any(c.get("id") == latest for c in configs):
-        return latest
-    for cfg in configs:
-        if cfg.get("sandbox") is True and cfg.get("exchange_id") == "okx":
-            return cfg.get("id")
-    for cfg in configs:
-        if cfg.get("sandbox") is True:
-            return cfg.get("id")
-    if configs:
-        return configs[0].get("id")
-    return None
+    cfg = resolve_account_config(storage=storage)
+    return cfg.get("id") if cfg else None
 
 
 def _infer_entry_trade(trades: List[Dict[str, Any]], symbol: str) -> Optional[dict]:
@@ -335,13 +313,7 @@ def api_dashboard_summary():
     )
     # Keep only snapshots captured under the same account equity basis so
     # stale local-only snapshots cannot distort the live OKX curve.
-    compatible = [
-        s for s in existing_snapshots
-        if s.get("initial_equity") is None
-        or initial_equity <= 0
-        or abs(float(s.get("initial_equity") or 0) - initial_equity)
-        <= max(1.0, initial_equity * 0.01)
-    ]
+    compatible = filter_compatible_snapshots(existing_snapshots, initial_equity)
     snapshots = _record_snapshot(
         storage, config_id, snapshot, total_equity, initial_equity,
         base_snapshots=compatible,

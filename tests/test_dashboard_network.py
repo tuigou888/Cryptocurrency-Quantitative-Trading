@@ -77,12 +77,13 @@ def test_chart_contract(monkeypatch, name):
         assert data["metrics"]["profit_factor"] is None
 
 
-def test_plotly_is_served_locally():
+def test_legacy_root_redirects_to_vue_frontend(monkeypatch):
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
     client = app.test_client()
-    assert b'/api/assets/plotly.min.js' in client.get('/').data
-    response = client.get('/api/assets/plotly.min.js')
-    assert response.status_code == 200
-    assert b'plotly.js' in response.data[:200]
+    response = client.get("/")
+    assert response.status_code == 302
+    assert response.headers["Location"] == "http://localhost:3000/"
+    assert b"/api/assets/plotly.min.js" not in response.data
 
 
 def test_long_backtest_uses_all_pages_and_caches_bundle(monkeypatch):

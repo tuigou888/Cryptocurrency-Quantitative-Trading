@@ -49,12 +49,12 @@
 │  ┌──────────────────────────────────────────────────────────────┐  │
 │  │                 组件层 (Components)                             │  │
 │  │  ┌────────────┐  ┌────────────┐  ┌────────────┐              │  │
-│  │  │ QuantChart │  │ PlotlyChart│  │ MetricCard │              │  │
-│  │  │ (ECharts)  │  │ (Legacy)   │  │ (指标卡片)  │              │  │
+│  │  │ QuantChart │  │ MetricCard │  │ Sidebar.vue│              │  │
+│  │  │ (ECharts)  │  │ (指标卡片)  │  │ (侧边栏)    │              │  │
 │  │  └────────────┘  └────────────┘  └────────────┘              │  │
 │  │  ┌────────────┐  ┌────────────┐  ┌────────────┐              │  │
-│  │  │ Icons.vue  │  │ Sidebar.vue│  │ 其他组件    │              │  │
-│  │  │ (SVG图标)   │  │ (侧边栏)   │  │            │              │  │
+│  │  │ Icons.vue  │  │ 其他组件    │  │            │              │  │
+│  │  │ (SVG图标)   │  │            │  │            │              │  │
 │  │  └────────────┘  └────────────┘  └────────────┘              │  │
 │  └──────────────────────────────────────────────────────────────┘  │
 └────────────────────────────────────────────────────────────────────┘
@@ -76,15 +76,17 @@ frontend/
 │   ├── shared/                         # 共享模块
 │   │   ├── eventBus.ts                 # 跨组件事件总线
 │   │   ├── sharedStore.ts              # 跨组件状态存储
-│   │   ├── api.ts                      # 旧版API服务层 (Plotly格式)
+│   │   ├── api.ts                      # 旧版API兼容客户端
+│   │   ├── http.ts                     # 共享Axios实例、鉴权与重试
+│   │   ├── format.ts                   # 共享数值/盈亏/时间格式化
+│   │   ├── sourceText.ts               # 共享数据源文案
 │   │   └── chartApi.ts                 # v1图表API服务层 (ECharts格式)
 │   │
 │   ├── components/                     # 共享Vue组件
 │   │   ├── Icons.vue                   # SVG图标组件
 │   │   ├── Sidebar.vue                 # 侧边栏导航
 │   │   ├── MetricCard.vue              # 指标卡片
-│   │   ├── QuantChart.vue              # ECharts通用图表组件
-│   │   └── PlotlyChart.vue             # Plotly图表组件 (保留兼容)
+│   │   └── QuantChart.vue              # ECharts通用图表组件
 │   │
 │   ├── vue/                            # Vue 3页面
 │   │   └── pages/
@@ -417,11 +419,9 @@ npm run lint
 
 ### 从 PlotlyChart 迁移到 QuantChart
 
-```vue
-<!-- 旧代码 -->
-<PlotlyChart :chart="data.equity_chart" title="权益曲线" />
+`PlotlyChart.vue` 已移除，所有页面统一使用 `QuantChart.vue`：
 
-<!-- 新代码 -->
+```vue
 <QuantChart :chartData="data.equity_curve" title="权益曲线" />
 ```
 
