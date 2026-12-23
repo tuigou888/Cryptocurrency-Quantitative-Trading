@@ -69,7 +69,7 @@ def internal_error(error):
 def market_data_unavailable(error):
     return jsonify(
         code=503,
-        error="无法获取 Binance 行情，请检查交易对、网络和 crypto_quant/.env 中的 MARKET_DATA_PROXY。",
+        error="无法获取 OKX 行情，请检查交易对、网络和 crypto_quant/.env 中的 MARKET_DATA_PROXY。",
     ), 503
 
 

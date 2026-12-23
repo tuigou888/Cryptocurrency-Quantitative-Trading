@@ -148,3 +148,55 @@ def test_update_missing_config_returns_404(client, tmp_path, monkeypatch):
     monkeypatch.setattr(config_manager, "CONFIG_FILE", tmp_path / "configs.json")
     response = client.put("/api/exchanges/missing", json={"name": "x"})
     assert response.status_code == 404
+
+
+def _clear_cached_exchanges():
+    with config_manager._EXCHANGE_CACHE_LOCK:
+        cached = list(config_manager._CACHED_EXCHANGES.values())
+        config_manager._CACHED_EXCHANGES.clear()
+        config_manager._CACHED_EXCHANGE_FAILURES.clear()
+    for ex, *_ in cached:
+        try:
+            ex.close()
+        except Exception:
+            pass
+
+
+@pytest.fixture(autouse=True)
+def clear_exchange_cache():
+    _clear_cached_exchanges()
+    yield
+    _clear_cached_exchanges()
+
+
+def test_sandbox_routes_reuse_cached_exchange(client, exchange):
+    config_manager.save_exchange_config("demo", dict(sandbox=True, market_type="swap"))
+    exchange.fetch_balance.return_value = {}
+    exchange.fetch_positions.return_value = []
+    exchange.fetch_open_orders.return_value = []
+
+    assert client.get("/api/sandbox/balance?config_id=demo").status_code == 200
+    assert client.get("/api/sandbox/balance?config_id=demo").status_code == 200
+    assert client.get("/api/sandbox/positions?config_id=demo").status_code == 200
+    assert client.get("/api/sandbox/orders?config_id=demo&symbol=BTC/USDT").status_code == 200
+
+    # One client per config: markets are loaded once and the shared client is not closed.
+    assert exchange.load_markets.call_count == 1
+    assert exchange.close.call_count == 0
+    assert exchange.fetch_balance.call_count == 2
+
+
+def test_sandbox_exchange_failure_is_cached_briefly(client, monkeypatch):
+    config_manager.save_exchange_config("demo", dict(sandbox=True, market_type="swap"))
+    calls = []
+
+    def fail(**kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(config_manager, "create_exchange_instance", fail)
+    assert client.get("/api/sandbox/balance?config_id=demo").status_code == 422
+    assert client.get("/api/sandbox/positions?config_id=demo").status_code == 422
+    assert client.get("/api/sandbox/orders?config_id=demo&symbol=BTC/USDT").status_code == 422
+    # Only the first request pays for the failed connection attempt.
+    assert len(calls) == 1

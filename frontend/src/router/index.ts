@@ -49,12 +49,6 @@ const routes = [
     component: () => import('../vue/pages/MonthlyReturnsPage.vue'),
     meta: { title: '月度收益' },
   },
-  {
-    path: '/chart-test',
-    name: 'chart-test',
-    component: () => import('../vue/pages/ChartTestPage.vue'),
-    meta: { title: '图表测试' },
-  },
 ];
 
 const router = createRouter({

@@ -57,7 +57,9 @@ class BacktestResult:
 class BacktestEngine:
     def __init__(self, strategy: BaseStrategy, data: pd.DataFrame,
                  initial_capital: Optional[float] = None, commission: Optional[float] = None,
-                 slippage: Optional[float] = None, position_size_pct: Optional[float] = None) -> None:
+                 slippage: Optional[float] = None, position_size_pct: Optional[float] = None,
+                 stop_loss_pct: Optional[float] = None,
+                 take_profit_pct: Optional[float] = None) -> None:
         self.strategy = strategy
         self.data = data.copy()
         bt_config = settings.backtest
@@ -65,11 +67,21 @@ class BacktestEngine:
         self.commission = commission if commission is not None else bt_config.get("commission", 0.001)
         self.slippage = slippage if slippage is not None else bt_config.get("slippage", 0.0005)
         self.position_size_pct = position_size_pct if position_size_pct is not None else BacktestConstants.DEFAULT_POSITION_SIZE_PCT
+        risk_config = settings.risk or {}
+        self.stop_loss_pct = (
+            stop_loss_pct if stop_loss_pct is not None
+            else float(risk_config.get("stop_loss_pct") or 0.0)
+        )
+        self.take_profit_pct = (
+            take_profit_pct if take_profit_pct is not None
+            else float(risk_config.get("take_profit_pct") or 0.0)
+        )
 
         self.capital = self.initial_capital
         self.position = 0.0
         self.entry_price = 0.0
         self.entry_time = None
+        self.entry_commission = 0.0
         self.trades = []
         self.equity_curve: BoundedList[dict] = BoundedList(maxlen=MAX_EQUITY_POINTS)
         self.peak_equity = self.initial_capital
@@ -91,6 +103,10 @@ class BacktestEngine:
 
             if signal and signal.signal_type != SignalType.HOLD:
                 self._process_signal(signal, current_price, current_time)
+
+            # Engine-side stop-loss / take-profit, matching live risk controls
+            # so backtest results are not optimistic relative to live trading.
+            self._check_risk_exit(current_price, current_time)
 
             equity = self._calculate_equity(current_price)
             self.equity_curve.append({
@@ -116,15 +132,32 @@ class BacktestEngine:
 
         return self._generate_result()
 
+    def _check_risk_exit(self, price: float, timestamp: datetime) -> None:
+        if self.position <= 0 or self.entry_price <= 0:
+            return
+        if self.stop_loss_pct > 0:
+            stop_price = self.entry_price * (1 - self.stop_loss_pct)
+            if price <= stop_price:
+                self._close_position(price * (1 - self.slippage), timestamp, reason="Stop loss triggered")
+                return
+        if self.take_profit_pct > 0:
+            target_price = self.entry_price * (1 + self.take_profit_pct)
+            if price >= target_price:
+                self._close_position(price * (1 - self.slippage), timestamp, reason="Take profit triggered")
+
     def _process_signal(self, signal: Signal, price: float, timestamp: datetime) -> None:
         if signal.signal_type == SignalType.BUY and self.position == 0:
             buy_price = price * (1 + self.slippage)
-            amount = (self.capital * self.position_size_pct) / buy_price
-            commission_cost = self.capital * self.position_size_pct * self.commission
+            if signal.amount is not None and float(signal.amount) > 0:
+                amount = min(float(signal.amount), (self.capital * self.position_size_pct) / buy_price)
+            else:
+                amount = (self.capital * self.position_size_pct) / buy_price
+            commission_cost = amount * buy_price * self.commission
 
             self.position = amount
             self.entry_price = buy_price
             self.entry_time = timestamp
+            self.entry_commission = commission_cost
             self.capital -= (amount * buy_price + commission_cost)
             self.strategy.state.position_side = "long"
             self.strategy.state.position_size = amount
@@ -132,18 +165,31 @@ class BacktestEngine:
 
         elif signal.signal_type == SignalType.SELL and self.position > 0:
             sell_price = price * (1 - self.slippage)
-            self._close_position(sell_price, timestamp)
+            close_amount = self.position
+            if signal.amount is not None and float(signal.amount) > 0:
+                close_amount = min(float(signal.amount), self.position)
+            self._close_position(sell_price, timestamp, amount=close_amount)
 
-    def _close_position(self, price: float, timestamp: datetime) -> None:
+    def _close_position(self, price: float, timestamp: datetime,
+                        amount: Optional[float] = None, reason: str = "") -> None:
         if self.position <= 0:
             return
+        close_amount = self.position if amount is None else min(float(amount), self.position)
+        if close_amount <= 0:
+            return
 
-        sell_value = self.position * price
-        commission_cost = sell_value * self.commission
-        buy_value = self.position * self.entry_price
+        entry_commission_share = (
+            self.entry_commission * (close_amount / self.position)
+            if self.position > 0 else 0.0
+        )
+        sell_value = close_amount * price
+        exit_commission = sell_value * self.commission
+        total_commission = entry_commission_share + exit_commission
+        buy_value = close_amount * self.entry_price
 
-        pnl = sell_value - buy_value - commission_cost
-        pnl_pct = pnl / buy_value if buy_value > 0 else 0
+        pnl = sell_value - buy_value - total_commission
+        cost_basis = buy_value + entry_commission_share
+        pnl_pct = pnl / cost_basis if cost_basis > 0 else 0
 
         trade = BacktestTrade(
             entry_time=self.entry_time,
@@ -152,20 +198,26 @@ class BacktestEngine:
             side="long",
             entry_price=self.entry_price,
             exit_price=price,
-            amount=self.position,
+            amount=close_amount,
             pnl=pnl,
             pnl_pct=pnl_pct,
-            commission=commission_cost,
+            commission=total_commission,
         )
         self.trades.append(trade)
 
-        self.capital += sell_value - commission_cost
-        self.position = 0.0
-        self.entry_price = 0.0
-        self.entry_time = None
-        self.strategy.state.position_side = None
-        self.strategy.state.position_size = 0.0
-        self.strategy.state.entry_price = 0.0
+        self.capital += sell_value - exit_commission
+        self.position = max(self.position - close_amount, 0.0)
+        if self.position <= 1e-12:
+            self.position = 0.0
+            self.entry_price = 0.0
+            self.entry_time = None
+            self.entry_commission = 0.0
+            self.strategy.state.position_side = None
+            self.strategy.state.position_size = 0.0
+            self.strategy.state.entry_price = 0.0
+        else:
+            self.entry_commission = max(0.0, self.entry_commission - entry_commission_share)
+            self.strategy.state.position_size = self.position
 
     def _calculate_equity(self, current_price: float) -> float:
         return self.capital + self.position * current_price

@@ -11,7 +11,7 @@ from dashboard.validators import (
     validate_float_param,
     validate_string_param,
 )
-from exchange.config_manager import create_exchange_from_config, get_exchange_config
+from exchange.config_manager import get_cached_exchange_from_config, get_exchange_config
 from exchange.errors import describe_exchange_error
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ def handle_validation_error(error):
 @sandbox_only
 def api_sandbox_balance(cfg, data):
     try:
-        exchange = create_exchange_from_config(cfg)
+        exchange = get_cached_exchange_from_config(cfg)
         raw = exchange.fetch_balance()
         balances = []
         for currency, amounts in raw.items():
@@ -67,7 +67,6 @@ def api_sandbox_balance(cfg, data):
                     balances.append(
                         {"currency": currency, "free": free, "used": used, "total": total}
                     )
-        exchange.close()
         return jsonify({"balances": balances, "sandbox": cfg.get("sandbox", False)})
     except Exception as e:
         return jsonify({"error": describe_exchange_error(e)}), 422
@@ -95,9 +94,8 @@ def api_sandbox_order(cfg, data):
     elif data.get("price") not in (None, ""):
         return jsonify(error="市价单不能指定价格"), 400
 
-    exchange = None
     try:
-        exchange = create_exchange_from_config(cfg)
+        exchange = get_cached_exchange_from_config(cfg)
         result = exchange.create_order(symbol, order_type, side, amount, price)
         order_id = str(result.get("id", "") or result.get("order_id", "") or "")
         # OKX returns only ordId/sCode/sMsg on placement, so status/filled/price
@@ -123,12 +121,6 @@ def api_sandbox_order(cfg, data):
         )
     except Exception as e:
         return jsonify({"success": False, "error": describe_exchange_error(e)}), 422
-    finally:
-        if exchange is not None:
-            try:
-                exchange.close()
-            except Exception:
-                pass
 
 
 @bp.route("/api/sandbox/orders", methods=["GET"])
@@ -137,7 +129,7 @@ def api_sandbox_order(cfg, data):
 def api_sandbox_orders(cfg, data):
     symbol = market_symbol(cfg, data.get("symbol", TradingConstants.DEFAULT_SYMBOL))
     try:
-        exchange = create_exchange_from_config(cfg)
+        exchange = get_cached_exchange_from_config(cfg)
         raw_orders = exchange.fetch_open_orders(symbol)
         orders = []
         for o in raw_orders:
@@ -154,7 +146,6 @@ def api_sandbox_orders(cfg, data):
                     "status": o.get("status", ""),
                 }
             )
-        exchange.close()
         return jsonify({"orders": orders})
     except Exception as e:
         return jsonify({"orders": [], "error": describe_exchange_error(e)}), 422
@@ -166,7 +157,7 @@ def api_sandbox_orders(cfg, data):
 def api_sandbox_cancel_orders(cfg, data):
     symbol = market_symbol(cfg, data.get("symbol", TradingConstants.DEFAULT_SYMBOL))
     try:
-        exchange = create_exchange_from_config(cfg)
+        exchange = get_cached_exchange_from_config(cfg)
         open_orders = exchange.fetch_open_orders(symbol)
         canceled = 0
         failed = 0
@@ -180,7 +171,6 @@ def api_sandbox_cancel_orders(cfg, data):
                 error_msg = f"Failed to cancel order {o['id']}: {e}"
                 errors.append(error_msg)
                 logger.warning(error_msg)
-        exchange.close()
         if failed > 0:
             return jsonify(
                 {
@@ -203,7 +193,7 @@ def api_sandbox_positions(cfg, data):
     if cfg.get("market_type", "spot") == "spot":
         return jsonify({"positions": []})
     try:
-        exchange = create_exchange_from_config(cfg)
+        exchange = get_cached_exchange_from_config(cfg)
         raw_positions = exchange.fetch_positions()
         positions = []
         for p in raw_positions:
@@ -220,7 +210,6 @@ def api_sandbox_positions(cfg, data):
                         "leverage": int(p.get("leverage", 1) or 1),
                     }
                 )
-        exchange.close()
         return jsonify({"positions": positions})
     except Exception as e:
         return jsonify({"positions": [], "error": describe_exchange_error(e)}), 422

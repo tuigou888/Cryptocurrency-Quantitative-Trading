@@ -1,7 +1,13 @@
+"""Performance benchmarks backed by live OKX market data.
+
+The benchmark never synthesises candles: every measurement runs against real
+OHLCV rows fetched from the configured public exchange (OKX by default).
+"""
+
 import time
+
 import numpy as np
 import pandas as pd
-from datetime import datetime, timedelta
 
 from strategy.ma_cross import MACrossStrategy
 from backtest.engine import BacktestEngine
@@ -11,41 +17,40 @@ from data.processor import VectorizedDataProcessor
 from strategy.base import Signal, SignalType
 from exchange.base import OrderType, OrderSide
 from config.constants import TradingConstants
+from dashboard.common import fetch_real_market_data
 
 
-def benchmark_data_processor(n_bars: int = 1000) -> dict:
-    data = pd.DataFrame({
-        "open": np.random.uniform(100, 110, n_bars),
-        "high": np.random.uniform(110, 120, n_bars),
-        "low": np.random.uniform(90, 100, n_bars),
-        "close": np.random.uniform(100, 110, n_bars),
-        "volume": np.random.uniform(1000, 5000, n_bars),
-    })
+def load_reference_data(min_bars: int = 2000) -> pd.DataFrame:
+    """Fetch real OKX hourly candles (paginated) for all benchmarks."""
+    days = max(1, int(np.ceil(min_bars / 24)) + 1)
+    df = fetch_real_market_data(days=days, timeframe="1h")
+    if len(df) < min_bars:
+        raise RuntimeError(
+            f"OKX returned only {len(df)} candles, need at least {min_bars}"
+        )
+    return df.tail(min_bars).copy()
+
+
+def benchmark_data_processor(data: pd.DataFrame) -> dict:
+    n_bars = len(data)
+    frame = data.reset_index(drop=True)
 
     start = time.perf_counter()
-    result = VectorizedDataProcessor.add_indicators(data)
+    VectorizedDataProcessor.add_indicators(frame)
     elapsed = time.perf_counter() - start
 
     return {
         "operation": "add_indicators",
         "n_bars": n_bars,
         "elapsed_ms": elapsed * 1000,
-        "bars_per_second": n_bars / elapsed
+        "bars_per_second": n_bars / elapsed,
     }
 
 
-def benchmark_backtest_engine(n_bars: int = 2000) -> dict:
-    dates = pd.date_range(start="2024-01-01", periods=n_bars, freq="1h")
-    data = pd.DataFrame({
-        "close": np.cumsum(np.random.randn(n_bars) * 0.01 + 0.001) + 100,
-        "open": np.random.uniform(100, 110, n_bars),
-        "high": np.random.uniform(110, 120, n_bars),
-        "low": np.random.uniform(90, 100, n_bars),
-        "volume": np.random.uniform(1000, 5000, n_bars),
-    }, index=dates)
-
+def benchmark_backtest_engine(data: pd.DataFrame) -> dict:
+    n_bars = len(data)
     strategy = MACrossStrategy(fast_period=10, slow_period=30)
-    engine = BacktestEngine(strategy, data, initial_capital=10000)
+    engine = BacktestEngine(strategy, data.copy(), initial_capital=10000)
 
     start = time.perf_counter()
     result = engine.run()
@@ -56,70 +61,73 @@ def benchmark_backtest_engine(n_bars: int = 2000) -> dict:
         "n_bars": n_bars,
         "n_trades": len(result.trades),
         "elapsed_ms": elapsed * 1000,
-        "bars_per_second": n_bars / elapsed
+        "bars_per_second": n_bars / elapsed,
     }
 
 
-def benchmark_execution_simulator(n_orders: int = 1000) -> dict:
-    simulator = ExecutionSimulator()
+def benchmark_execution_simulator(data: pd.DataFrame) -> dict:
+    simulator = ExecutionSimulator(exchange_id=TradingConstants.DEFAULT_EXCHANGE)
+    closes = data["close"].to_numpy(dtype=float)
+    n_orders = len(closes)
 
     start = time.perf_counter()
-    for i in range(n_orders):
-        price = 50000 + np.random.randn() * 100
-        amount = 0.1 + np.random.rand() * 0.5
+    for i, price in enumerate(closes):
         side = OrderSide.BUY if i % 2 == 0 else OrderSide.SELL
-        simulator.simulate_order(side, OrderType.MARKET, price, amount)
+        simulator.simulate_order(side, OrderType.MARKET, float(price), 0.1)
     elapsed = time.perf_counter() - start
 
     return {
         "operation": "execution_simulator",
         "n_orders": n_orders,
         "elapsed_ms": elapsed * 1000,
-        "orders_per_second": n_orders / elapsed
+        "orders_per_second": n_orders / elapsed,
     }
 
 
-def benchmark_risk_manager(n_checks: int = 10000) -> dict:
+def benchmark_risk_manager(data: pd.DataFrame) -> dict:
     rm = EnhancedRiskManager()
+    closes = data["close"].to_numpy(dtype=float)
     signals = [
         Signal(
             signal_type=SignalType.BUY if i % 2 == 0 else SignalType.SELL,
             symbol=TradingConstants.DEFAULT_SYMBOL,
-            price=50000 + np.random.randn() * 100,
-            amount=0.1 + np.random.rand() * 0.5
+            price=float(price),
+            amount=0.1,
         )
-        for i in range(100)
+        for i, price in enumerate(closes[:100])
     ]
 
     equity = 10000
+    n_checks = 10000
 
     start = time.perf_counter()
     for i in range(n_checks):
-        signal = signals[i % len(signals)]
-        rm.check_signal(signal, equity)
+        rm.check_signal(signals[i % len(signals)], equity)
     elapsed = time.perf_counter() - start
 
     return {
         "operation": "risk_manager_check",
         "n_checks": n_checks,
         "elapsed_ms": elapsed * 1000,
-        "checks_per_second": n_checks / elapsed
+        "checks_per_second": n_checks / elapsed,
     }
 
 
-def benchmark_crossover_detection(n_points: int = 10000) -> dict:
-    s1 = pd.Series(np.linspace(1, 100, n_points) + np.random.randn(n_points) * 10)
-    s2 = pd.Series(np.linspace(50, 150, n_points) + np.random.randn(n_points) * 10)
+def benchmark_crossover_detection(data: pd.DataFrame) -> dict:
+    close = pd.Series(data["close"].to_numpy(dtype=float))
+    n_points = len(close)
+    fast = close.rolling(10).mean()
+    slow = close.rolling(30).mean()
 
     start = time.perf_counter()
-    result = VectorizedDataProcessor.detect_crossover(s1, s2)
+    VectorizedDataProcessor.detect_crossover(fast, slow)
     elapsed = time.perf_counter() - start
 
     return {
         "operation": "crossover_detection",
         "n_points": n_points,
         "elapsed_ms": elapsed * 1000,
-        "points_per_second": n_points / elapsed
+        "points_per_second": n_points / elapsed,
     }
 
 
@@ -128,12 +136,18 @@ def main():
     print("Cryptocurrency Quantitative Trading Platform - Performance Benchmark")
     print("=" * 70)
 
+    data = load_reference_data(2000)
+    print(
+        f"Using {len(data)} real OKX hourly candles "
+        f"({data.index[0]} ~ {data.index[-1]})\n"
+    )
+
     benchmarks = [
-        ("Data Processor (1000 bars)", benchmark_data_processor(1000)),
-        ("Backtest Engine (2000 bars)", benchmark_backtest_engine(2000)),
-        ("Execution Simulator (1000 orders)", benchmark_execution_simulator(1000)),
-        ("Risk Manager (10000 checks)", benchmark_risk_manager(10000)),
-        ("Crossover Detection (10000 points)", benchmark_crossover_detection(10000)),
+        ("Data Processor", benchmark_data_processor(data)),
+        ("Backtest Engine", benchmark_backtest_engine(data)),
+        ("Execution Simulator", benchmark_execution_simulator(data)),
+        ("Risk Manager (10000 checks)", benchmark_risk_manager(data)),
+        ("Crossover Detection", benchmark_crossover_detection(data)),
     ]
 
     print(f"\n{'Component':<35} {'Operation':<25} {'Time (ms)':<12} {'Rate':<20}")

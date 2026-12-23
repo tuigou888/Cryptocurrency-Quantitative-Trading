@@ -12,12 +12,31 @@
       </div>
     </header>
 
+    <div class="controls">
+      <div class="control-group">
+        <label for="compare-days">回测天数</label>
+        <input id="compare-days" type="number" v-model.number="days" min="1" max="365" />
+      </div>
+      <div class="control-group">
+        <label for="compare-capital">初始资金 (USDT)</label>
+        <input id="compare-capital" type="number" v-model.number="capital" min="100" />
+      </div>
+      <button class="btn btn-primary" @click="loadData" :disabled="loading">
+        <Icons v-if="loading" name="refresh-cw" :size="16" class="spin" />
+        <Icons v-else name="zap" :size="16" />
+        {{ loading ? '加载中...' : '重新计算' }}
+      </button>
+    </div>
+
     <div v-if="loading" class="loading">
       <div class="loading-spinner"></div>
       <p class="loading-text">加载对比数据中...</p>
     </div>
 
     <template v-else-if="chartData">
+      <div v-if="sourceText" class="source-note">
+        数据来源：{{ sourceText }}（OKX 真实历史行情，多策略回测为模拟撮合）
+      </div>
       <div class="metrics-row">
         <MetricCard
           v-for="s in chartData.compare_list"
@@ -103,7 +122,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
+import { computed, ref, onMounted, onUnmounted } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import QuantChart from '@components/QuantChart.vue';
 import Icons from '@components/Icons.vue';
@@ -113,7 +132,23 @@ import type { CompareResponse } from '@shared/types';
 const chartData = ref<CompareResponse | null>(null);
 const loading = ref(true);
 const loadError = ref('');
+const days = ref(60);
+const capital = ref(10000);
 const abortController = new AbortController();
+
+const sourceText = computed(() => {
+  const s = chartData.value?.source;
+  if (!s) return '';
+  const parts: string[] = [];
+  if (s.exchange_name) parts.push(`${s.exchange_name} 公共历史行情 API`);
+  if (s.symbol) parts.push(s.symbol);
+  if (s.timeframe) parts.push(s.timeframe);
+  if (s.bars) parts.push(`${s.bars} 根 K 线`);
+  if (s.start && s.end) {
+    parts.push(`${s.start.slice(0, 16).replace('T', ' ')} ~ ${s.end.slice(0, 16).replace('T', ' ')}`);
+  }
+  return parts.join(' · ');
+});
 
 onUnmounted(() => {
   abortController.abort();
@@ -127,7 +162,10 @@ async function loadData() {
   loading.value = true;
   loadError.value = '';
   try {
-    const res = await chartApi.getCompare({}, abortController.signal);
+    const res = await chartApi.getCompare({
+      days: days.value,
+      capital: capital.value,
+    }, abortController.signal);
     chartData.value = res.data as CompareResponse;
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : '加载失败，请稍后重试。';
@@ -144,5 +182,16 @@ onMounted(() => { loadData(); });
 <style scoped>
 .compare-table {
   min-width: 680px;
+}
+
+.source-note {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

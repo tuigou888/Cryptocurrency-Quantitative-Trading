@@ -30,8 +30,24 @@ export interface TradeData {
   commission: number
 }
 
+export interface DataSourceMeta {
+  type: 'market' | 'account' | string
+  exchange?: string
+  exchange_name?: string
+  symbol?: string
+  timeframe?: string
+  bars?: number
+  start?: string
+  end?: string
+  fetched_at?: string
+  config_id?: string
+  config_name?: string
+  snapshots?: number
+  note?: string
+}
+
 export interface BundleResponse {
-  metrics: MetricData
+  metrics: MetricData & { total_fees?: number }
   trades: TradeData[]
   equity_curve: ChartData | null
   drawdown: ChartData | null
@@ -39,6 +55,7 @@ export interface BundleResponse {
   pnl_distribution: ChartData | null
   returns: ChartData | null
   kline: ChartData | null
+  source?: DataSourceMeta
 }
 
 // ==================== Chart Data Types ====================
@@ -78,6 +95,7 @@ interface ChartBase {
   subtitle: string
   x_axis: ChartAxisData
   annotations: ChartAnnotation[]
+  source?: DataSourceMeta
 }
 
 export interface NumericChartData extends ChartBase {
@@ -91,6 +109,8 @@ export interface NumericChartData extends ChartBase {
 export interface HeatmapChartData extends ChartBase {
   chart_type: 'monthly_heatmap'
   series: ChartSeries<{ x: AxisValue; y: AxisValue; value: number }>[]
+  insufficient_data?: boolean
+  snapshot?: AccountSnapshotSummary
 }
 
 export interface KlineChartData extends ChartBase {
@@ -120,6 +140,7 @@ export interface CompareResponse {
   equity_lines: ChartData | null
   winrate_bar: ChartData | null
   mdd_bar: ChartData | null
+  source?: DataSourceMeta
 }
 
 // ==================== Risk API Types ====================
@@ -129,11 +150,26 @@ export interface RiskSummary {
   cvar_95: number
   volatility: number
   max_drawdown_pct: number
+  period_label?: string
 }
 
 export interface RiskMetric {
   metric: string
   value: string | number
+}
+
+export interface AccountSnapshotSummary {
+  total_equity: number
+  available_balance: number
+  initial_equity: number
+  total_pnl: number
+  total_return_pct: number
+  unrealized_pnl: number
+  realized_pnl: number
+  today_pnl: number
+  win_rate: number
+  closed_trades: number
+  total_trades: number
 }
 
 export interface RiskResponse {
@@ -142,6 +178,9 @@ export interface RiskResponse {
   drawdown_chart: ChartData | null
   rolling_sharpe_chart: ChartData | null
   return_dist_chart: ChartData | null
+  source?: DataSourceMeta
+  insufficient_data?: boolean
+  snapshot?: AccountSnapshotSummary
 }
 
 // ==================== API Response Types ====================
@@ -154,11 +193,15 @@ export interface ApiResponse<T = unknown> {
 
 // ==================== Exchange Types ====================
 
+export type MarginMode = 'cross' | 'isolated'
+export type PositionMode = 'net' | 'hedge'
+export type DefaultOrderType = 'market' | 'limit'
+
 export interface ExchangeConfig {
   id: string
   name: string
   exchange_id: string
-  status?: 'connected' | 'disconnected'
+  status?: 'connected' | 'disconnected' | 'checking' | 'unknown'
   api_key: string
   secret: string
   password?: string
@@ -167,6 +210,10 @@ export interface ExchangeConfig {
   has_password?: boolean
   sandbox?: boolean
   market_type?: string
+  leverage?: number
+  margin_mode?: MarginMode
+  position_mode?: PositionMode
+  default_order_type?: DefaultOrderType
   last_message?: string
   last_tested_at?: string
 }
@@ -180,6 +227,10 @@ export interface ExchangeCreateData {
   exchange_id: string
   api_key: string
   secret: string
+  leverage?: number
+  margin_mode?: MarginMode
+  position_mode?: PositionMode
+  default_order_type?: DefaultOrderType
 }
 
 // ==================== Sandbox Types ====================
@@ -238,6 +289,8 @@ export interface TradingStartData {
 
 export interface TradingTrade {
   id: string
+  /** Exchange order id for exchange-sourced fills; lets rows link to positions. */
+  order_id?: string | null
   time: string
   side: string
   symbol: string
@@ -254,9 +307,13 @@ export interface TradingTrade {
   config_id?: string | null
   /** Execution mode: dry_run (local simulation), sandbox or live. */
   mode?: string | null
-  /** Realized PnL attached to a closing trade row, when available. */
+  /** open = position-increasing fill, close = position-reducing fill. */
+  action?: 'open' | 'close' | null
+  /** Realized net PnL (after fees) attached to a closing trade row. */
   pnl?: number | null
   pnl_pct?: number | null
+  /** Fee charged for this fill (closing fills include matched entry fee). */
+  fee?: number | null
 }
 
 export interface TradingHistoryData {
@@ -294,6 +351,10 @@ export interface TradingStatusData {
     unrealized_pnl?: number
     position_value?: number
   } | null
+  leverage?: number | null
+  margin_mode?: MarginMode | null
+  position_mode?: PositionMode | null
+  default_order_type?: DefaultOrderType | null
   position?: {
     side?: string | null
     size?: number
@@ -303,6 +364,8 @@ export interface TradingStatusData {
     unrealized_pnl_pct?: number
     position_value?: number
     leverage?: number
+    order_id?: string | null
+    opened_at?: string | null
   }
   open_orders?: number
   trade_history_count?: number
@@ -336,6 +399,7 @@ export interface DashboardMetrics {
   total_trades: number
   closed_trades: number
   realized_pnl: number
+  fees?: number
 }
 
 export interface DashboardPosition {
@@ -349,6 +413,8 @@ export interface DashboardPosition {
   position_value: number
   allocation_pct: number
   leverage: number
+  order_id?: string | null
+  opened_at?: string | null
 }
 
 export interface DashboardSummary {

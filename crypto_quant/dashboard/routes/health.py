@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify
 
 from exchange.ccxt_connector import ExchangeFactory
 from exchange.base import MarketType
+from config.constants import TradingConstants
 
 bp = Blueprint("health", __name__)
 
@@ -43,14 +44,16 @@ def health_ready():
 
     # Check exchange connectivity (best effort, degrade gracefully).
     try:
-        connector = ExchangeFactory.create_public("binance")
-        try:
-            healthy = connector.health_check()
-        finally:
-            connector.exchange.close()
+        exchange_id = TradingConstants.DEFAULT_EXCHANGE
+        connector = ExchangeFactory.create_public(exchange_id, MarketType.SPOT)
+        healthy = connector.health_check()
         checks["exchange"] = {
             "status": "ok" if healthy else "degraded",
-            "detail": "binance ping successful" if healthy else "binance ping failed",
+            "detail": (
+                f"{exchange_id} ping successful"
+                if healthy
+                else f"{exchange_id} ping failed"
+            ),
         }
     except Exception as e:
         checks["exchange"] = {

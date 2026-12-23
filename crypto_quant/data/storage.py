@@ -81,6 +81,7 @@ MYSQL_SCHEMA = (
         config_id VARCHAR(128),
         pnl DOUBLE,
         pnl_pct DOUBLE,
+        fee DOUBLE,
         mode VARCHAR(16),
         PRIMARY KEY (id),
         KEY idx_trades_lookup (exchange, symbol, timestamp),
@@ -112,6 +113,8 @@ MYSQL_SCHEMA = (
         mark_price DOUBLE,
         unrealized_pnl DOUBLE,
         leverage INT DEFAULT 1,
+        order_id VARCHAR(128),
+        opened_at VARCHAR(32),
         updated_at VARCHAR(32),
         PRIMARY KEY (id),
         KEY idx_positions_config (config_id)
@@ -125,7 +128,13 @@ TRADE_COLUMN_MIGRATIONS = {
     "config_id": "VARCHAR(128) NULL",
     "pnl": "DOUBLE NULL",
     "pnl_pct": "DOUBLE NULL",
+    "fee": "DOUBLE NULL",
     "mode": "VARCHAR(16) NULL",
+}
+
+POSITION_COLUMN_MIGRATIONS = {
+    "order_id": "VARCHAR(128) NULL",
+    "opened_at": "VARCHAR(32) NULL",
 }
 
 
@@ -417,6 +426,7 @@ class DataStorage:
                 config_id TEXT,
                 pnl REAL,
                 pnl_pct REAL,
+                fee REAL,
                 mode TEXT
             )
         """)
@@ -452,9 +462,17 @@ class DataStorage:
                 mark_price REAL,
                 unrealized_pnl REAL,
                 leverage INTEGER DEFAULT 1,
+                order_id TEXT,
+                opened_at TEXT,
                 updated_at TEXT
             )
         """)
+        position_columns = {row[1] for row in c.execute("PRAGMA table_info(position_snapshots)")}
+        for column, definition in POSITION_COLUMN_MIGRATIONS.items():
+            if column not in position_columns:
+                c.execute(
+                    f"ALTER TABLE position_snapshots ADD COLUMN {column} TEXT NULL"
+                )
         c.execute("CREATE INDEX IF NOT EXISTS idx_ohlcv_lookup ON ohlcv(exchange, symbol, timeframe, timestamp)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_tickers_lookup ON tickers(exchange, symbol, timestamp)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_trades_lookup ON trades(exchange, symbol, timestamp)")
@@ -471,6 +489,10 @@ class DataStorage:
         self._run(
             "Migrate MySQL trades table",
             lambda: self._migrate_mysql_trades(),
+        )
+        self._run(
+            "Migrate MySQL position_snapshots table",
+            lambda: self._migrate_mysql_position_snapshots(),
         )
 
     def _ensure_mysql_database(self) -> None:
@@ -532,6 +554,20 @@ class DataStorage:
             "WHERE order_id LIKE 'DRY_%' "
             "AND (status IS NULL OR status IN ('filled', 'unknown'))"
         )
+        self._commit()
+
+    def _migrate_mysql_position_snapshots(self) -> None:
+        rows = self._fetchall(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'position_snapshots'",
+            (self.mysql_config["database"],),
+        )
+        existing = {row[0] for row in rows}
+        for column, definition in POSITION_COLUMN_MIGRATIONS.items():
+            if column not in existing:
+                self._execute(
+                    f"ALTER TABLE position_snapshots ADD COLUMN {column} {definition}"
+                )
         self._commit()
 
     # ------------------------------------------------------------------
@@ -731,22 +767,22 @@ class DataStorage:
                    contracts: Optional[float] = None, status: str = "filled",
                    config_id: Optional[str] = None,
                    pnl: Optional[float] = None, pnl_pct: Optional[float] = None,
-                   mode: Optional[str] = None) -> None:
+                   mode: Optional[str] = None, fee: Optional[float] = None) -> None:
         if not self.uses_database:
             return
 
         values = (
             exchange, symbol, order_id, side, price, amount, cost,
             datetime.now().isoformat(), strategy, contracts, status, config_id,
-            pnl, pnl_pct, mode,
+            pnl, pnl_pct, mode, fee,
         )
 
         def operation():
             self._execute("""
                 INSERT INTO trades
                     (exchange, symbol, order_id, side, price, amount, cost, timestamp,
-                     strategy, contracts, status, config_id, pnl, pnl_pct, mode)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     strategy, contracts, status, config_id, pnl, pnl_pct, mode, fee)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, values)
             self._commit()
 
@@ -764,7 +800,7 @@ class DataStorage:
             rows = self._fetchall(
                 """
                 SELECT id, exchange, symbol, order_id, side, price, amount, cost,
-                       timestamp, strategy, contracts, status, config_id, pnl, pnl_pct, mode
+                       timestamp, strategy, contracts, status, config_id, pnl, pnl_pct, mode, fee
                 FROM trades
                 ORDER BY timestamp DESC, id DESC
                 LIMIT ? OFFSET ?
@@ -781,7 +817,7 @@ class DataStorage:
         for row in rows:
             (
                 row_id, exchange, symbol, order_id, side, price, amount, cost,
-                timestamp, strategy, contracts, status, config_id, pnl, pnl_pct, mode,
+                timestamp, strategy, contracts, status, config_id, pnl, pnl_pct, mode, fee,
             ) = row
             trades.append({
                 "id": order_id or f"db-{row_id}",
@@ -793,6 +829,7 @@ class DataStorage:
                 "amount": float(amount or 0),
                 "contracts": float(contracts) if contracts is not None else None,
                 "cost": float(cost or 0),
+                "fee": float(fee) if fee is not None else None,
                 "status": status or "unknown",
                 "reason": strategy or "",
                 "config_id": config_id,
@@ -803,22 +840,63 @@ class DataStorage:
         return {"trades": trades, "total": total}
 
     def update_trade_pnl(self, order_id: str, pnl: Optional[float],
-                         pnl_pct: Optional[float] = None) -> None:
+                         pnl_pct: Optional[float] = None,
+                         fee: Optional[float] = None) -> None:
         """Attach realized PnL to an already persisted trade row."""
         if not self.uses_database or not order_id:
             return
 
         def operation():
-            self._execute(
-                "UPDATE trades SET pnl = ?, pnl_pct = ? WHERE order_id = ?",
-                (pnl, pnl_pct, order_id),
-            )
+            if fee is None:
+                self._execute(
+                    "UPDATE trades SET pnl = ?, pnl_pct = ? WHERE order_id = ?",
+                    (pnl, pnl_pct, order_id),
+                )
+            else:
+                self._execute(
+                    "UPDATE trades SET pnl = ?, pnl_pct = ?, fee = ? WHERE order_id = ?",
+                    (pnl, pnl_pct, fee, order_id),
+                )
             self._commit()
 
         try:
             self._run(f"Update trade pnl for {order_id}", operation)
         except StorageError:
             # Attaching PnL must never break live trading; _run already logged.
+            pass
+
+    def update_trade_status(self, order_id: str, status: Optional[str] = None,
+                            price: Optional[float] = None,
+                            amount: Optional[float] = None,
+                            cost: Optional[float] = None,
+                            fee: Optional[float] = None) -> None:
+        """Update an order row as its lifecycle advances (open -> filled/canceled)."""
+        if not self.uses_database or not order_id:
+            return
+        fields = []
+        values: list = []
+        for column, value in (
+            ("status", status), ("price", price), ("amount", amount),
+            ("cost", cost), ("fee", fee),
+        ):
+            if value is not None:
+                fields.append(f"{column} = ?")
+                values.append(value)
+        if not fields:
+            return
+        values.append(order_id)
+
+        def operation():
+            self._execute(
+                f"UPDATE trades SET {', '.join(fields)} WHERE order_id = ?",
+                tuple(values),
+            )
+            self._commit()
+
+        try:
+            self._run(f"Update trade status for {order_id}", operation)
+        except StorageError:
+            # Status sync must never break live trading; _run already logged.
             pass
 
     def get_trade_statistics(self, config_id: Optional[str] = None) -> Dict[str, Any]:
@@ -985,6 +1063,8 @@ class DataStorage:
                 float(p.get("mark_price") or 0),
                 float(p.get("unrealized_pnl") or 0),
                 int(p.get("leverage") or 1),
+                p.get("order_id"),
+                p.get("opened_at"),
                 datetime.now().isoformat(),
             )
             for p in (positions or [])
@@ -997,8 +1077,8 @@ class DataStorage:
                     """
                     INSERT INTO position_snapshots
                         (config_id, symbol, side, size, entry_price, mark_price,
-                         unrealized_pnl, leverage, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         unrealized_pnl, leverage, order_id, opened_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     rows,
                 )
@@ -1015,7 +1095,7 @@ class DataStorage:
             return []
         columns = (
             "symbol, side, size, entry_price, mark_price, "
-            "unrealized_pnl, leverage, updated_at"
+            "unrealized_pnl, leverage, order_id, opened_at, updated_at"
         )
         try:
             if config_id:
@@ -1052,7 +1132,9 @@ class DataStorage:
                 "mark_price": float(row[4] or 0),
                 "unrealized_pnl": float(row[5] or 0),
                 "leverage": int(row[6] or 1),
-                "updated_at": row[7],
+                "order_id": row[7],
+                "opened_at": row[8],
+                "updated_at": row[9],
             }
             for row in rows
         ]

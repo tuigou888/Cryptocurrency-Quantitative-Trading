@@ -99,7 +99,7 @@
           label="胜率"
           :value="summary.metrics.win_rate"
           type="percent"
-          :hint="`已平仓 ${summary.metrics.closed_trades} 笔`"
+          :hint="`已平仓 ${summary.metrics.closed_trades} 笔 · 手续费 $${Number(summary.metrics.fees || 0).toFixed(2)}`"
         />
         <MetricCard
           label="最大回撤"
@@ -159,6 +159,9 @@
                   <th class="num">盈亏率</th>
                   <th class="num">持仓市值</th>
                   <th class="num">仓位占比</th>
+                  <th>下单ID</th>
+                  <th>下单时间</th>
+                  <th>持仓时间</th>
                 </tr>
               </thead>
               <tbody>
@@ -180,6 +183,13 @@
                   </td>
                   <td class="font-mono num">${{ formatNumber(p.position_value) }}</td>
                   <td class="font-mono num">{{ p.allocation_pct.toFixed(2) }}%</td>
+                  <td class="font-mono order-id-cell" :title="p.order_id || ''">
+                    {{ p.order_id || '--' }}
+                  </td>
+                  <td class="time-cell">{{ formatTime(p.opened_at) }}</td>
+                  <td class="holding-cell" :title="p.opened_at ? `自 ${formatTime(p.opened_at)} 开出` : ''">
+                    {{ formatHolding(p.opened_at) }}
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -204,7 +214,8 @@
                   <th>交易对</th>
                   <th class="num">价格</th>
                   <th class="num">数量</th>
-                  <th class="num">已实现盈亏</th>
+                  <th class="num">手续费</th>
+                  <th class="num">已实现盈亏(扣费)</th>
                   <th>模式</th>
                   <th>状态</th>
                   <th>原因</th>
@@ -219,6 +230,7 @@
                   <td class="font-mono">{{ t.symbol }}</td>
                   <td class="font-mono num">${{ formatNumber(t.price) }}</td>
                   <td class="font-mono num">{{ formatNumber(t.amount) }}</td>
+                  <td class="font-mono num">{{ t.fee != null ? '$' + formatNumber(t.fee) : '--' }}</td>
                   <td class="font-mono num" :class="t.pnl != null ? signClass(t.pnl) : ''">
                     {{ t.pnl != null ? formatSignedMoney(t.pnl) : '--' }}
                   </td>
@@ -274,13 +286,20 @@ import {
   tradeStatusLabel,
 } from '@shared/tradeDisplay';
 import type { DashboardSummary } from '@shared/types';
+import { formatHoldingDuration } from '@shared/duration';
 
 const loading = ref(true);
 const summary = ref<DashboardSummary | null>(null);
 const loadError = ref('');
 const lastUpdated = ref<Date | null>(null);
+const nowTick = ref(Date.now());
 const abortController = new AbortController();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+function formatHolding(openedAt?: string | null): string {
+  return formatHoldingDuration(openedAt, nowTick.value) ?? '--';
+}
 
 const tradeModeLabel = computed(() => {
   const s = summary.value;
@@ -349,11 +368,15 @@ async function loadData(options: { silent?: boolean } = {}) {
 onMounted(async () => {
   await loadData();
   pollTimer = setInterval(() => loadData({ silent: true }), 5000);
+  tickTimer = setInterval(() => {
+    nowTick.value = Date.now();
+  }, 1000);
 });
 
 onUnmounted(() => {
   abortController.abort();
   if (pollTimer) clearInterval(pollTimer);
+  if (tickTimer) clearInterval(tickTimer);
 });
 </script>
 
@@ -442,5 +465,24 @@ onUnmounted(() => {
 
 .strip-value.mono {
   font-family: var(--font-mono);
+}
+
+.order-id-cell {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.holding-cell {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--color-accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.time-cell {
+  font-variant-numeric: tabular-nums;
 }
 </style>

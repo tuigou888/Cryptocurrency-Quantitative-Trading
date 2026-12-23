@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from dataclasses import dataclass
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Deque
+from collections import deque
 
 from strategy.base import Signal, SignalType
 from utils.logger import logger
@@ -32,6 +33,13 @@ class RiskManager:
         self.max_drawdown_pct = config.get("max_drawdown_pct", RiskConstants.DEFAULT_MAX_DRAWDOWN_PCT)
         self.max_daily_loss_pct = config.get("max_daily_loss_pct", RiskConstants.DEFAULT_MAX_DAILY_LOSS_PCT)
         self.max_open_orders = config.get("max_open_orders", RiskConstants.DEFAULT_MAX_OPEN_ORDERS)
+        self.leverage = max(1, int(config.get("leverage") or 1))
+        # Execution-frequency guards for automated trading. Defaults keep the
+        # legacy behavior (no throttling) unless configured.
+        self.max_orders_per_minute = int(config.get("max_orders_per_minute") or 0)
+        self.order_cooldown_seconds = float(config.get("order_cooldown_seconds") or 0.0)
+        self.max_price_deviation_pct = float(config.get("max_price_deviation_pct") or 0.0)
+        self.emergency_stop = bool(config.get("emergency_stop", False))
 
         self._current_equity = 0.0
         self._peak_equity = 0.0
@@ -41,6 +49,9 @@ class RiskManager:
         self._open_orders = 0
         self._open_orders_count = 0
         self._total_exposure = 0.0
+        self._order_timestamps: Deque[datetime] = deque()
+        self._last_order_at: Optional[datetime] = None
+        self.reference_price: float = 0.0
 
     def update_equity(self, equity: float) -> None:
         self._current_equity = equity
@@ -71,13 +82,30 @@ class RiskManager:
         self.update_equity(equity)
 
         # Closing an existing position must never be blocked by entry-side
-        # risk limits (daily loss / drawdown / exposure).
+        # risk limits (daily loss / drawdown / exposure / emergency stop).
         if signal.signal_type in (SignalType.SELL, SignalType.CLOSE_LONG, SignalType.CLOSE_SHORT):
             return RiskCheckResult(
                 approved=True,
                 reason="Closing position approved",
                 adjusted_amount=signal.amount,
                 risk_level="low",
+            )
+
+        if self.emergency_stop:
+            structured_logger.audit(
+                action="risk_rejected",
+                entity="signal",
+                entity_id=f"{signal.signal_type.value}_{signal.symbol}",
+                details={
+                    "reason": "emergency_stop",
+                    "signal_type": signal.signal_type.value,
+                    "symbol": signal.symbol,
+                },
+            )
+            return RiskCheckResult(
+                approved=False,
+                reason="Emergency stop is active: new orders are blocked",
+                risk_level="critical",
             )
 
         if equity <= 0:
@@ -154,6 +182,10 @@ class RiskManager:
                 risk_level="high",
             )
 
+        frequency_rejection = self._check_order_frequency(signal)
+        if frequency_rejection is not None:
+            return frequency_rejection
+
         if signal.signal_type == SignalType.BUY:
             signal.price = float(signal.price)
             if signal.price <= 0:
@@ -164,25 +196,31 @@ class RiskManager:
                 )
 
             if signal.amount is None or signal.amount <= 0:
-                signal.amount = float((equity * self.max_position_size_pct) / signal.price)
+                # Margin-based sizing: equity * position_pct * leverage buys
+                # that much notional exposure, matching the configured leverage.
+                notional = equity * self.max_position_size_pct * self.leverage
+                signal.amount = float(notional / signal.price)
                 logger.info(
                     f"Position size calculated: {signal.amount:.6f} "
-                    f"({self.max_position_size_pct:.0%} of equity)"
+                    f"({self.max_position_size_pct:.0%} of equity, {self.leverage}x leverage)"
                 )
             else:
                 signal.amount = float(signal.amount)
                 position_value = signal.amount * signal.price
-                position_pct = position_value / equity
-                if position_pct > self.max_position_size_pct:
-                    adjusted_amount = float((equity * self.max_position_size_pct) / signal.price)
+                max_notional = equity * self.max_position_size_pct * self.leverage
+                if position_value > max_notional:
+                    adjusted_amount = float(max_notional / signal.price)
                     logger.warning(
                         f"Position size adjusted: {signal.amount} -> {adjusted_amount:.6f} "
-                        f"(max {self.max_position_size_pct:.0%} of equity)"
+                        f"(max {self.max_position_size_pct:.0%} of equity, {self.leverage}x leverage)"
                     )
                     signal.amount = adjusted_amount
 
             position_value = signal.amount * signal.price
-            total_exposure_pct = (self._total_exposure + position_value) / equity if equity > 0 else 1
+            # Exposure limit is measured as margin occupied relative to
+            # equity, so leverage scales the possible notional consistently.
+            margin_used = position_value / self.leverage
+            total_exposure_pct = (self._total_exposure + margin_used) / equity if equity > 0 else 1
             if total_exposure_pct > self.max_total_exposure_pct:
                 structured_logger.audit(
                     action="risk_rejected",
@@ -227,6 +265,73 @@ class RiskManager:
             risk_level=risk_level,
         )
 
+    def _check_order_frequency(self, signal: Signal) -> Optional[RiskCheckResult]:
+        """Enforce per-minute order cap and cooldown between orders."""
+        now = datetime.now()
+        if self.max_orders_per_minute > 0:
+            cutoff = now - timedelta(minutes=1)
+            while self._order_timestamps and self._order_timestamps[0] < cutoff:
+                self._order_timestamps.popleft()
+            if len(self._order_timestamps) >= self.max_orders_per_minute:
+                structured_logger.audit(
+                    action="risk_rejected",
+                    entity="signal",
+                    entity_id=f"{signal.signal_type.value}_{signal.symbol}",
+                    details={
+                        "reason": "order_rate_limit",
+                        "count": len(self._order_timestamps),
+                        "limit": self.max_orders_per_minute,
+                        "signal_type": signal.signal_type.value,
+                        "symbol": signal.symbol,
+                    },
+                )
+                return RiskCheckResult(
+                    approved=False,
+                    reason=(
+                        f"Order rate limit reached: {len(self._order_timestamps)}"
+                        f"/{self.max_orders_per_minute} per minute"
+                    ),
+                    risk_level="high",
+                )
+        if (
+            self.order_cooldown_seconds > 0
+            and self._last_order_at is not None
+            and (now - self._last_order_at).total_seconds() < self.order_cooldown_seconds
+        ):
+            remaining = self.order_cooldown_seconds - (now - self._last_order_at).total_seconds()
+            return RiskCheckResult(
+                approved=False,
+                reason=f"Order cooldown active: wait {remaining:.1f}s",
+                risk_level="medium",
+            )
+        if (
+            self.max_price_deviation_pct > 0
+            and self.reference_price
+            and signal.price
+            and signal.price > 0
+        ):
+            deviation = abs(signal.price - self.reference_price) / self.reference_price
+            if deviation > self.max_price_deviation_pct:
+                return RiskCheckResult(
+                    approved=False,
+                    reason=(
+                        f"Signal price deviates {deviation:.2%} from market reference "
+                        f"(limit {self.max_price_deviation_pct:.2%})"
+                    ),
+                    risk_level="high",
+                )
+        return None
+
+    def record_order(self, at: Optional[datetime] = None) -> None:
+        """Record that an order was submitted (for frequency/cooldown limits)."""
+        now = at or datetime.now()
+        self._order_timestamps.append(now)
+        self._last_order_at = now
+
+    def set_emergency_stop(self, active: bool) -> None:
+        self.emergency_stop = bool(active)
+        logger.warning(f"Risk emergency stop {'enabled' if active else 'disabled'}")
+
     def check_stop_loss(self, entry_price: float, current_price: float, side: str) -> bool:
         return _check_stop_loss(entry_price, current_price, side, self.stop_loss_pct)
 
@@ -241,4 +346,7 @@ class RiskManager:
             "open_orders": self._open_orders_count,
             "total_exposure": self._total_exposure,
             "drawdown": (self._peak_equity - self._current_equity) / self._peak_equity if self._peak_equity > 0 else 0,
+            "emergency_stop": self.emergency_stop,
+            "max_orders_per_minute": self.max_orders_per_minute,
+            "order_cooldown_seconds": self.order_cooldown_seconds,
         }

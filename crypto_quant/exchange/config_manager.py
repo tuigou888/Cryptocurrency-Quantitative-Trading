@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -14,8 +16,60 @@ from config.constants import TradingConstants
 CONFIG_FILE = Path(__file__).resolve().parent.parent / "data" / "exchange_configs.json"
 MASKED_SECRET = "****"
 
+LEVERAGE_MIN = 1
+LEVERAGE_MAX = 125
+MARGIN_MODES = ("cross", "isolated")
+POSITION_MODES = ("net", "hedge")
+
+
+def validate_trading_settings(data: dict) -> dict:
+    """Validate and normalise leverage/margin/position fields for a config.
+
+    Only keys present in ``data`` are validated so partial updates keep their
+    existing values. Raises ``ValueError`` with a clear message on invalid
+    input.
+    """
+    result = {}
+    if "leverage" in data:
+        value = data.get("leverage")
+        if isinstance(value, bool) or value in (None, ""):
+            raise ValueError("杠杆倍数必须是 1 到 125 之间的数字")
+        try:
+            leverage = int(float(value))
+        except (TypeError, ValueError):
+            raise ValueError("杠杆倍数必须是 1 到 125 之间的数字")
+        if leverage < LEVERAGE_MIN or leverage > LEVERAGE_MAX:
+            raise ValueError("杠杆倍数必须在 1 到 125 之间")
+        result["leverage"] = leverage
+    if "margin_mode" in data:
+        mode = str(data.get("margin_mode") or "").strip().lower()
+        if mode not in MARGIN_MODES:
+            raise ValueError("保证金模式必须是 cross 或 isolated")
+        result["margin_mode"] = mode
+    if "position_mode" in data:
+        mode = str(data.get("position_mode") or "").strip().lower()
+        if mode not in POSITION_MODES:
+            raise ValueError("持仓模式必须是 net 或 hedge")
+        result["position_mode"] = mode
+    if "default_order_type" in data:
+        order_type = str(data.get("default_order_type") or "").strip().lower()
+        if order_type not in ("market", "limit"):
+            raise ValueError("默认下单类型必须是 market 或 limit")
+        result["default_order_type"] = order_type
+    return result
+
 # In-memory result of the most recent connection test per config ID.
 _CONNECTION_STATUS: dict = {}
+
+# Cache of ccxt clients created from saved exchange configs. Dashboard routes
+# (e.g. sandbox balance/positions/orders) reuse one client per config so the
+# expensive market metadata table is loaded once instead of per request.
+_CACHED_EXCHANGES: dict = {}
+_CACHED_EXCHANGE_FAILURES: dict = {}
+_EXCHANGE_CACHE_LOCK = threading.RLock()
+_CONFIG_LOCKS: dict = {}
+_EXCHANGE_CACHE_TTL = 1800.0
+_EXCHANGE_FAILURE_TTL = 15.0
 
 
 def _load_configs() -> dict:
@@ -65,6 +119,10 @@ def list_exchange_configs() -> list:
             "exchange_id": cfg.get("exchange_id", eid),
             "sandbox": cfg.get("sandbox", False),
             "market_type": cfg.get("market_type", "spot"),
+            "leverage": int(cfg.get("leverage") or 1),
+            "margin_mode": cfg.get("margin_mode") or "cross",
+            "position_mode": cfg.get("position_mode") or "net",
+            "default_order_type": cfg.get("default_order_type") or "market",
             "has_api_key": bool(api_key),
             "has_secret": bool(secret),
             "has_password": bool(password),
@@ -94,8 +152,18 @@ def get_exchange_config(config_id: str) -> Optional[dict]:
 
 
 def save_exchange_config(config_id: str, data: dict) -> dict:
+    validated = validate_trading_settings(data)
     configs = _load_configs()
     now = datetime.now().isoformat()
+    data.update(validated)
+    defaults = {
+        "leverage": 1,
+        "margin_mode": "cross",
+        "position_mode": "net",
+        "default_order_type": "market",
+    }
+    for key, value in defaults.items():
+        data.setdefault(key, value)
     if config_id in configs:
         data["updated_at"] = now
         data["created_at"] = configs[config_id].get("created_at", now)
@@ -124,6 +192,7 @@ def update_exchange_config(config_id: str, data: dict) -> Optional[dict]:
     encrypted value, so the UI can edit non-secret settings without asking
     the user to re-enter API keys.
     """
+    validated = validate_trading_settings(data)
     configs = _load_configs()
     existing = configs.get(config_id)
     if not existing:
@@ -139,6 +208,12 @@ def update_exchange_config(config_id: str, data: dict) -> Optional[dict]:
             updated[key] = encrypt_value(value)
         else:
             updated[key] = value
+    for key, value in validated.items():
+        updated[key] = value
+    updated.setdefault("leverage", 1)
+    updated.setdefault("margin_mode", "cross")
+    updated.setdefault("position_mode", "net")
+    updated.setdefault("default_order_type", "market")
     updated["id"] = config_id
     updated["created_at"] = existing.get("created_at", datetime.now().isoformat())
     updated["updated_at"] = datetime.now().isoformat()
@@ -163,6 +238,23 @@ def _invalidate_connector_cache(config_id: str) -> None:
     from exchange.ccxt_connector import ExchangeFactory
 
     ExchangeFactory.reset_config(config_id)
+    with _EXCHANGE_CACHE_LOCK:
+        cached = _CACHED_EXCHANGES.pop(config_id, None)
+        raw_cached = _CACHED_EXCHANGES.pop(f"{config_id}:raw", None)
+        _CACHED_EXCHANGE_FAILURES.pop(config_id, None)
+        _CACHED_EXCHANGE_FAILURES.pop(f"{config_id}:raw", None)
+        _CONFIG_LOCKS.pop(config_id, None)
+        _CONFIG_LOCKS.pop(f"{config_id}:raw", None)
+        if raw_cached is not None and raw_cached is not cached:
+            try:
+                raw_cached[0].close()
+            except Exception:
+                pass
+    if cached is not None:
+        try:
+            cached[0].close()
+        except Exception:
+            pass
 
 
 def test_exchange_connection(config_id: str) -> dict:
@@ -214,7 +306,7 @@ def market_type_from_config(cfg: dict) -> MarketType:
 def create_exchange_from_config(cfg: dict):
     market_type = market_type_from_config(cfg)
     return create_exchange_instance(
-        exchange_id=cfg.get("exchange_id", "binance"),
+        exchange_id=cfg.get("exchange_id", TradingConstants.DEFAULT_EXCHANGE),
         api_key=cfg.get("api_key", ""),
         secret=cfg.get("secret", ""),
         password=cfg.get("password", ""),
@@ -223,6 +315,69 @@ def create_exchange_from_config(cfg: dict):
         sandbox=cfg.get("sandbox", False),
         market_type=market_type,
     )
+
+
+def get_cached_exchange_from_config(cfg: dict, load_markets: bool = True):
+    """Return a shared ccxt client for ``cfg``.
+
+    With ``load_markets=True`` the first call fetches the exchange's market
+    metadata once (OKX/Binance can take several seconds); later calls reuse
+    the same session. Raw private REST calls (balances, positions, bills)
+    can pass ``load_markets=False`` to avoid that extra round trip.
+    Callers must not close the returned exchange.
+    """
+    config_id = cfg.get("id") or cfg.get("exchange_id") or "default"
+    cache_id = config_id if load_markets else f"{config_id}:raw"
+    fingerprint = (
+        str(CONFIG_FILE),
+        cfg.get("updated_at"),
+        cfg.get("exchange_id"),
+        cfg.get("market_type"),
+        cfg.get("sandbox"),
+        load_markets,
+    )
+    now = time.time()
+    with _EXCHANGE_CACHE_LOCK:
+        config_lock = _CONFIG_LOCKS.setdefault(cache_id, threading.Lock())
+    with config_lock:
+        entry = _CACHED_EXCHANGES.get(cache_id)
+        if (
+            entry is not None
+            and entry[2] == fingerprint
+            and now - entry[1] < _EXCHANGE_CACHE_TTL
+        ):
+            return entry[0]
+        failure = _CACHED_EXCHANGE_FAILURES.get(cache_id)
+        if (
+            failure is not None
+            and failure[1] == fingerprint
+            and now - failure[0] < _EXCHANGE_FAILURE_TTL
+        ):
+            raise RuntimeError(failure[2])
+        old = entry[0] if entry is not None else None
+        exchange = None
+        try:
+            exchange = create_exchange_from_config(cfg)
+            if load_markets:
+                exchange.load_markets()
+        except Exception as e:
+            if exchange is not None:
+                try:
+                    exchange.close()
+                except Exception:
+                    pass
+            with _EXCHANGE_CACHE_LOCK:
+                _CACHED_EXCHANGE_FAILURES[cache_id] = (time.time(), fingerprint, str(e))
+            raise
+        with _EXCHANGE_CACHE_LOCK:
+            _CACHED_EXCHANGE_FAILURES.pop(cache_id, None)
+            _CACHED_EXCHANGES[cache_id] = (exchange, time.time(), fingerprint)
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        return exchange
 
 
 def get_exchange_instance(config_id: str) -> Optional[ccxt.Exchange]:

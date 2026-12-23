@@ -22,7 +22,7 @@ class BacktestConstants:
 
 
 class TradingConstants:
-    DEFAULT_EXCHANGE = "binance"
+    DEFAULT_EXCHANGE = "okx"
     DEFAULT_SYMBOL = "BTC/USDT"
     DEFAULT_MARKET_TYPE = "spot"
 

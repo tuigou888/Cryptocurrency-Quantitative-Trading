@@ -47,7 +47,7 @@ import { useToast } from '@composables/useToast';
 import { useLayout } from '@composables/useLayout';
 
 const route = useRoute();
-const requiresLogin = computed(() => ['overview', 'live', 'sandbox', 'exchanges'].includes(String(route.name)));
+const requiresLogin = computed(() => ['overview', 'live', 'sandbox', 'exchanges', 'risk', 'monthly-returns'].includes(String(route.name)));
 const password = ref('');
 const busy = ref(false);
 const { error } = useToast();

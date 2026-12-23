@@ -198,7 +198,7 @@ tr:hover td { background:rgba(0,212,170,0.04); }
       <div class="form-grid">
         <div class="form-group">
           <label>配置名称 (唯一ID)</label>
-          <input id="ex-config-id" type="text" placeholder="my_binance">
+          <input id="ex-config-id" type="text" placeholder="my_okx">
         </div>
         <div class="form-group">
           <label>交易所</label>
@@ -218,7 +218,23 @@ tr:hover td { background:rgba(0,212,170,0.04); }
         </div>
         <div class="form-group">
           <label>市场类型</label>
-          <select id="ex-market-type"><option value="spot">现货</option><option value="swap">永续合约</option></select>
+          <select id="ex-market-type" onchange="toggleLeverageFields()"><option value="spot">现货</option><option value="swap">永续合约</option></select>
+        </div>
+        <div class="form-group ex-derivative-field">
+          <label>杠杆倍数 (1-125)</label>
+          <input id="ex-leverage" type="number" min="1" max="125" step="1" value="1">
+        </div>
+        <div class="form-group ex-derivative-field">
+          <label>保证金模式</label>
+          <select id="ex-margin-mode"><option value="cross">全仓 (cross)</option><option value="isolated">逐仓 (isolated)</option></select>
+        </div>
+        <div class="form-group ex-derivative-field">
+          <label>持仓模式</label>
+          <select id="ex-position-mode"><option value="net">单向持仓 (net)</option><option value="hedge">双向持仓 (hedge)</option></select>
+        </div>
+        <div class="form-group">
+          <label>默认下单类型</label>
+          <select id="ex-order-type"><option value="market">市价 (market)</option><option value="limit">限价 (limit)</option></select>
         </div>
         <div class="form-group">
           <label>沙箱模式 (测试网)</label>
@@ -479,6 +495,13 @@ function loadLive() {
 
 let _editingConfigId = null;
 
+function toggleLeverageFields() {
+  const isSwap = document.getElementById('ex-market-type').value === 'swap';
+  document.querySelectorAll('.ex-derivative-field').forEach(el => {
+    el.style.display = isSwap ? 'block' : 'none';
+  });
+}
+
 function showAddExchange() {
   _editingConfigId = null;
   document.getElementById('exchange-form-title').textContent = '添加交易所';
@@ -489,9 +512,14 @@ function showAddExchange() {
   document.getElementById('ex-password').value = '';
   document.getElementById('ex-sandbox').value = 'true';
   document.getElementById('ex-market-type').value = 'spot';
+  document.getElementById('ex-leverage').value = '1';
+  document.getElementById('ex-margin-mode').value = 'cross';
+  document.getElementById('ex-position-mode').value = 'net';
+  document.getElementById('ex-order-type').value = 'market';
   document.getElementById('ex-rate-limit').value = '1000';
   document.getElementById('ex-test-result').innerHTML = '';
   document.getElementById('exchange-form').style.display = 'block';
+  toggleLeverageFields();
   loadExchangeOptions();
 }
 
@@ -504,15 +532,18 @@ function loadExchangeOptions() {
   tradeFetch('/api/exchanges/supported').then(r=>r.json()).then(d => {
     let sel = document.getElementById('ex-exchange-id');
     sel.innerHTML = '';
+    d.sort((a, b) => (b.id === 'okx') - (a.id === 'okx') || a.name.localeCompare(b.name));
     d.forEach(e => {
       let opt = document.createElement('option');
       opt.value = e.id;
       opt.textContent = e.name + (e.has_sandbox ? ' (支持沙箱)' : '');
       sel.appendChild(opt);
     });
+    if (d.some(e => e.id === 'okx')) sel.value = 'okx';
     sel.onchange = function() {
       document.getElementById('ex-password-group').style.display = this.value === 'okx' ? 'flex' : 'none';
     };
+    document.getElementById('ex-password-group').style.display = sel.value === 'okx' ? 'flex' : 'none';
   });
 }
 
@@ -524,6 +555,8 @@ function loadExchanges() {
       html += '<div class="exchange-card"><div class="exchange-info">' +
         '<h3>' + ex.name + ' ' + badge + '</h3>' +
         '<p>交易所: ' + ex.exchange_id + ' | 市场: ' + ex.market_type + '</p>' +
+        '<p>杠杆: ' + (ex.leverage || 1) + 'x | 保证金: ' + (ex.margin_mode || 'cross') +
+        ' | 持仓: ' + (ex.position_mode || 'net') + ' | 下单: ' + (ex.default_order_type || 'market') + '</p>' +
         '<p>API Key: ' + (ex.has_api_key ? '✅ 已配置' : '❌ 未配置') +
         ' | Secret: ' + (ex.has_secret ? '✅ 已配置' : '❌ 未配置') + '</p>' +
         '<p>更新: ' + (ex.updated_at || '-') + '</p>' +
@@ -546,9 +579,17 @@ function saveExchange() {
     secret: document.getElementById('ex-secret').value,
     password: document.getElementById('ex-password').value,
     market_type: document.getElementById('ex-market-type').value,
+    leverage: +document.getElementById('ex-leverage').value,
+    margin_mode: document.getElementById('ex-margin-mode').value,
+    position_mode: document.getElementById('ex-position-mode').value,
+    default_order_type: document.getElementById('ex-order-type').value,
     sandbox: document.getElementById('ex-sandbox').value === 'true',
     rate_limit: +document.getElementById('ex-rate-limit').value,
   };
+  if (data.market_type === 'swap' && (!Number.isInteger(data.leverage) || data.leverage < 1 || data.leverage > 125)) {
+    document.getElementById('ex-test-result').innerHTML = '<div class="alert alert-error">❌ 杠杆倍数必须是 1 到 125 之间的整数</div>';
+    return;
+  }
   let configId = _editingConfigId || document.getElementById('ex-config-id').value;
   if (!configId) { alert('请填写配置名称'); return; }
   const isNew = !_editingConfigId;
@@ -593,13 +634,18 @@ function editExchange(configId) {
     document.getElementById('ex-secret').placeholder = d.has_secret ? '已配置（留空保持不变）' : '输入Secret';
     document.getElementById('ex-password').placeholder = d.has_password ? '已配置（留空保持不变）' : '输入Passphrase';
     document.getElementById('ex-market-type').value = d.market_type || 'spot';
+    document.getElementById('ex-leverage').value = d.leverage || 1;
+    document.getElementById('ex-margin-mode').value = d.margin_mode || 'cross';
+    document.getElementById('ex-position-mode').value = d.position_mode || 'net';
+    document.getElementById('ex-order-type').value = d.default_order_type || 'market';
     document.getElementById('ex-sandbox').value = d.sandbox ? 'true' : 'false';
     document.getElementById('ex-rate-limit').value = d.rate_limit || 1000;
     document.getElementById('ex-test-result').innerHTML = '';
     document.getElementById('exchange-form').style.display = 'block';
+    toggleLeverageFields();
     loadExchangeOptions();
     setTimeout(() => {
-      document.getElementById('ex-exchange-id').value = d.exchange_id || 'binance';
+      document.getElementById('ex-exchange-id').value = d.exchange_id || 'okx';
       document.getElementById('ex-password-group').style.display = d.exchange_id === 'okx' ? 'flex' : 'none';
     }, 500);
   });

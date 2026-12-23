@@ -215,7 +215,11 @@ class TestSignalCloseAmounts:
         assert len(history) == 1
         assert history[0].signal.amount == pytest.approx(0.02)
         assert history[0].base_amount == pytest.approx(0.02)
-        assert engine.risk_manager._daily_pnl == pytest.approx((105.0 - 100.0) * 0.02)
+        close_fee = 105.0 * 0.02 * 0.001
+        assert engine.risk_manager._daily_pnl == pytest.approx(
+            (105.0 - 100.0) * 0.02 - close_fee
+        )
+        assert history[0].fee == pytest.approx(close_fee)
 
     def test_apply_close_amount_keeps_explicit_amount(self):
         engine = TradingEngine(
@@ -232,6 +236,56 @@ class TestSignalCloseAmounts:
         )
         engine._apply_close_amount(signal)
         assert signal.amount == pytest.approx(0.01)
+
+    def test_position_tracks_entry_order_id_and_time(self, monkeypatch):
+        engine = TradingEngine(
+            exchange_id="binance",
+            strategy=MACrossStrategy(),
+            symbol="BTC/USDT",
+            timeframe="5m",
+            dry_run=True,
+        )
+        engine.order_manager.storage = None
+        monkeypatch.setattr(engine, "_update_portfolio", lambda: None)
+        monkeypatch.setattr(engine.portfolio_tracker, "get_total_equity", lambda: 10000.0)
+
+        engine._execute_signal(Signal(
+            signal_type=SignalType.BUY,
+            symbol="BTC/USDT",
+            price=100.0,
+            reason="Golden cross",
+        ))
+
+        status_position = engine.get_status()["position"]
+        history = list(engine.order_manager.get_trade_history())
+        assert len(history) == 1
+        assert status_position["order_id"] == history[0].order.id
+        assert status_position["order_id"].startswith("DRY_")
+        assert status_position["opened_at"] == history[0].timestamp.isoformat()
+
+        # Adding to the same long keeps the opening order/time.
+        opening_id = status_position["order_id"]
+        opening_time = status_position["opened_at"]
+        engine._execute_signal(Signal(
+            signal_type=SignalType.BUY,
+            symbol="BTC/USDT",
+            price=101.0,
+            reason="Add to long",
+        ))
+        added = engine.get_status()["position"]
+        assert added["order_id"] == opening_id
+        assert added["opened_at"] == opening_time
+
+        # Closing clears both fields.
+        engine._execute_signal(Signal(
+            signal_type=SignalType.SELL,
+            symbol="BTC/USDT",
+            price=105.0,
+            reason="Death cross",
+        ))
+        closed = engine.get_status()["position"]
+        assert closed["order_id"] is None
+        assert closed["opened_at"] is None
 
 
 class TestPositionUnits:
@@ -475,7 +529,10 @@ class TestStopLossExecution:
         assert engine._position_size == 0.0
         assert engine._entry_price == 0.0
         assert engine.strategy.state.position_side is None
-        assert engine.risk_manager._daily_pnl == pytest.approx((90.0 - 100.0) * 0.02)
+        close_fee = 90.0 * 0.02 * 0.001
+        assert engine.risk_manager._daily_pnl == pytest.approx(
+            (90.0 - 100.0) * 0.02 - close_fee
+        )
 
 
 class TestExchangeErrorMessages:
@@ -596,3 +653,124 @@ class TestOrderEnrichment:
         assert manager.cancel_order("o1")
         connector.cancel_order.assert_called_once_with("o1", "BTC/USDT:USDT")
         assert "o1" not in manager._open_orders
+
+
+class TestExchangeTradingSettings:
+    def test_config_validates_leverage_and_margin(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_manager, "CONFIG_FILE", tmp_path / "configs.json")
+        saved = config_manager.save_exchange_config("demo", {
+            "id": "demo", "exchange_id": "okx", "sandbox": True,
+            "market_type": "swap", "api_key": "k", "secret": "s", "password": "p",
+            "leverage": 5, "margin_mode": "isolated", "position_mode": "net",
+            "default_order_type": "limit",
+        })
+        assert saved["leverage"] == 5
+        assert saved["margin_mode"] == "isolated"
+        assert saved["default_order_type"] == "limit"
+
+        listed = config_manager.list_exchange_configs()[0]
+        assert listed["leverage"] == 5
+        assert listed["margin_mode"] == "isolated"
+        assert listed["position_mode"] == "net"
+
+        for bad in (
+            {"leverage": 0}, {"leverage": 126}, {"leverage": "abc"},
+            {"margin_mode": "cash"}, {"position_mode": "x"},
+            {"default_order_type": "stop"},
+        ):
+            with pytest.raises(ValueError):
+                config_manager.update_exchange_config("demo", bad)
+
+    def test_engine_applies_leverage_and_margin_on_start(self, monkeypatch):
+        cfg = {
+            "id": "demo", "exchange_id": "okx", "sandbox": True,
+            "market_type": "swap", "leverage": 5,
+            "margin_mode": "isolated", "position_mode": "net",
+            "default_order_type": "market",
+        }
+        monkeypatch.setattr("core.engine.get_exchange_config", lambda cid: cfg)
+        engine = TradingEngine(
+            exchange_id="okx", strategy=MACrossStrategy(),
+            symbol="BTC/USDT", timeframe="5m", dry_run=False, config_id="demo",
+        )
+        engine.order_manager.storage = None
+        calls = []
+        connector = Mock()
+        connector.set_position_mode.side_effect = lambda hedge, symbol: calls.append(("pos", hedge, symbol))
+        connector.set_leverage.side_effect = lambda symbol, leverage, margin_mode=None: calls.append(("lev", symbol, leverage, margin_mode))
+        engine.order_manager._connector = connector
+
+        engine._apply_exchange_trading_settings()
+
+        assert calls[0] == ("pos", False, "BTC/USDT:USDT")
+        assert calls[1] == ("lev", "BTC/USDT:USDT", 5, "isolated")
+        assert engine.risk_manager.leverage == 5
+        assert engine.order_manager.leverage == 5
+        status = engine.get_status()
+        assert status["leverage"] == 5
+        assert status["margin_mode"] == "isolated"
+
+    def test_risk_manager_scales_position_size_with_leverage(self):
+        rm = RiskManager({"leverage": 5, "max_position_size_pct": 0.1})
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT:USDT", price=50000)
+        result = rm.check_signal(signal, 10000)
+        assert result.approved
+        # 10000 * 10% * 5x = 5000 notional => 0.1 BTC
+        assert signal.amount == pytest.approx(0.1)
+
+    def test_risk_manager_exposure_limit_uses_margin_at_high_leverage(self):
+        rm = RiskManager({"leverage": 10, "max_position_size_pct": 0.1})
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT:USDT", price=50000)
+        result = rm.check_signal(signal, 10000)
+        assert result.approved
+        # 10000 * 10% margin * 10x = 10000 notional => 0.2 BTC
+        assert signal.amount == pytest.approx(0.2)
+
+    def test_order_manager_sends_margin_mode_for_derivatives(self):
+        connector = Mock()
+        connector.exchange = Mock()
+        connector.exchange.load_markets.return_value = None
+        connector.exchange.market.return_value = {"contractSize": 0.01, "precision": {"amount": 0.01}}
+        connector.exchange.amount_to_precision.side_effect = lambda s, a: round(a, 2)
+        connector.create_order.return_value = Mock(
+            id="1", symbol="BTC/USDT:USDT", side="buy",
+            order_type="market", price=45000.0, amount=0.1, status="open",
+            filled=0.0, remaining=0.1, cost=0.0,
+        )
+        manager = OrderManager(
+            exchange_id="okx", risk_manager=RiskManager(), dry_run=False,
+            market_type=MarketType.SWAP, config_id="demo",
+            leverage=5, margin_mode="isolated", position_mode="net",
+        )
+        manager._connector = connector
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT:USDT",
+                        price=45000.0, amount=0.01)
+        result = manager.execute_signal(signal, 10000)
+        assert result.success
+        params = connector.create_order.call_args.kwargs["params"]
+        assert params["marginMode"] == "isolated"
+        assert "positionSide" not in params
+
+    def test_order_manager_hedge_mode_sets_position_side(self):
+        connector = Mock()
+        connector.exchange = Mock()
+        connector.exchange.load_markets.return_value = None
+        connector.exchange.market.return_value = {"contractSize": 0.01, "precision": {"amount": 0.01}}
+        connector.exchange.amount_to_precision.side_effect = lambda s, a: round(a, 2)
+        connector.create_order.return_value = Mock(
+            id="2", symbol="BTC/USDT:USDT", side="buy",
+            order_type="market", price=45000.0, amount=0.1, status="open",
+            filled=0.0, remaining=0.1, cost=0.0,
+        )
+        manager = OrderManager(
+            exchange_id="okx", risk_manager=RiskManager(), dry_run=False,
+            market_type=MarketType.SWAP, config_id="demo",
+            leverage=3, margin_mode="isolated", position_mode="hedge",
+        )
+        manager._connector = connector
+        signal = Signal(signal_type=SignalType.BUY, symbol="BTC/USDT:USDT",
+                        price=45000.0, amount=0.01)
+        manager.execute_signal(signal, 10000)
+        params = connector.create_order.call_args.kwargs["params"]
+        assert params["marginMode"] == "isolated"
+        assert params["positionSide"] == "long"

@@ -53,6 +53,9 @@
     </div>
 
     <div v-if="bundle">
+      <div v-if="sourceText" class="source-note">
+        数据来源：{{ sourceText }}（OKX 真实历史行情，回测为模拟撮合，不代表实盘账户收益）
+      </div>
       <div class="metrics-row">
         <MetricCard
           label="总收益率"
@@ -77,6 +80,12 @@
           :value="bundle.metrics?.profit_factor ?? '--'"
           :tone="profitFactorTone"
         />
+      </div>
+
+      <div class="charts-row">
+        <div class="chart-box chart-full">
+          <QuantChart :chartData="bundle.kline" title="OKX 真实历史 K 线" height="360px" :loading="loading" />
+        </div>
       </div>
 
       <div class="charts-row">
@@ -115,7 +124,8 @@
                 <th class="center">方向</th>
                 <th class="num">入场价</th>
                 <th class="num">出场价</th>
-                <th class="num">盈亏</th>
+                <th class="num">手续费</th>
+                <th class="num">盈亏(扣费)</th>
               </tr>
             </thead>
             <tbody>
@@ -129,6 +139,7 @@
                 </td>
                 <td class="font-mono num">${{ formatNumber(t.entry_price) }}</td>
                 <td class="font-mono num">${{ formatNumber(t.exit_price) }}</td>
+                <td class="font-mono num">{{ t.commission != null ? '$' + t.commission.toFixed(2) : '--' }}</td>
                 <td class="font-mono num" :class="t.pnl >= 0 ? 'positive' : 'negative'">
                   {{ formatPnl(t.pnl) }}
                 </td>
@@ -198,6 +209,20 @@ onUnmounted(() => {
 
 const currentParams = computed(() => STRATEGY_PARAMS[strategy.value] || []);
 
+const sourceText = computed(() => {
+  const s = bundle.value?.source;
+  if (!s) return '';
+  const parts: string[] = [];
+  if (s.exchange_name) parts.push(`${s.exchange_name} 公共历史行情 API`);
+  if (s.symbol) parts.push(s.symbol);
+  if (s.timeframe) parts.push(s.timeframe);
+  if (s.bars) parts.push(`${s.bars} 根 K 线`);
+  if (s.start && s.end) {
+    parts.push(`${s.start.slice(0, 16).replace('T', ' ')} ~ ${s.end.slice(0, 16).replace('T', ' ')}`);
+  }
+  return parts.join(' · ');
+});
+
 const profitFactorTone = computed<'positive' | 'negative' | 'default'>(() => {
   const pf = bundle.value?.metrics?.profit_factor;
   if (pf == null) return 'default';
@@ -231,6 +256,7 @@ async function loadBundle() {
       strategy_id: strategy.value,
       days: days.value,
       capital: capital.value,
+      params: JSON.stringify(params.value),
     }, abortController.signal);
     bundle.value = res.data as BundleResponse;
   } catch (e) {
@@ -246,6 +272,17 @@ async function loadBundle() {
 <style scoped>
 .run-btn {
   margin-left: auto;
+}
+
+.source-note {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .trade-table {

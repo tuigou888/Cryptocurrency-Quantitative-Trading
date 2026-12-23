@@ -86,5 +86,6 @@ crypto_quant/.encryption_key
 crypto_quant/data/exchange_configs.json
 crypto_quant/data/trading.db
 crypto_quant/data/engine_state.json
+crypto_quant/data/account_snapshot_cache.json
 crypto_quant/logs/
 logs/

@@ -58,7 +58,7 @@ Cryptocurrency-Quantitative-Trading/
 - **Backtest Engine**: Event-driven backtesting with realistic execution
 - **Strategies**: MA Crossover, RSI, Grid Trading (extensible)
 - **Risk Management**: Position sizing, stop-loss, max drawdown tracking
-- **Data Sources**: Binance real-time data via CCXT, fallback to synthetic data
+- **Data Sources**: OKX real-time data via CCXT (paginated OHLCV, no synthetic fallback)
 - **Performance**: 50% speed improvement via caching and vectorization
 
 ### Visualization (v6.0 Architecture)
@@ -214,7 +214,7 @@ started from an IDE. Existing environment variables take precedence.
 
 | Variable | Scope | When empty |
 | --- | --- | --- |
-| `MARKET_DATA_PROXY` | Public Binance candles for dashboard charts and backtests | Direct connection |
+| `MARKET_DATA_PROXY` | Public OKX candles for dashboard charts and backtests | Direct connection |
 | `EXCHANGE_PROXY` | CCXT account connections, including live trading | Direct connection |
 | `SANDBOX_PROXY` | All sandbox and demo accounts | Uses `EXCHANGE_PROXY`, then system proxy settings |
 

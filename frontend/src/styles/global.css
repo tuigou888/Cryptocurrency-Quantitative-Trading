@@ -687,12 +687,12 @@ button {
 .data-table td.font-mono,
 .data-table th.num,
 .data-table td.num {
-  text-align: right;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.data-table th.num {
+.data-table th.num,
+.data-table td.num {
   text-align: right;
 }
 

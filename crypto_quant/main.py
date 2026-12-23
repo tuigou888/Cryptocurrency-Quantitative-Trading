@@ -52,7 +52,7 @@ def cli():
 
 
 @cli.command()
-@click.option("--exchange", "-e", default="binance", help="交易所ID")
+@click.option("--exchange", "-e", default=TradingConstants.DEFAULT_EXCHANGE, help="交易所ID")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot", help="市场类型")
 def markets(exchange: str, market_type: str) -> None:
     """列出交易所支持的交易对"""
@@ -73,7 +73,7 @@ def markets(exchange: str, market_type: str) -> None:
 
 
 @cli.command()
-@click.option("--exchange", "-e", default="binance", help="交易所ID")
+@click.option("--exchange", "-e", default=TradingConstants.DEFAULT_EXCHANGE, help="交易所ID")
 @click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
 def ticker(exchange: str, symbol: str, market_type: str) -> None:
@@ -102,7 +102,7 @@ def ticker(exchange: str, symbol: str, market_type: str) -> None:
 
 
 @cli.command()
-@click.option("--exchange", "-e", default="binance", help="交易所ID")
+@click.option("--exchange", "-e", default=TradingConstants.DEFAULT_EXCHANGE, help="交易所ID")
 @click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--limit", "-n", default=100, help="K线数量")
@@ -122,7 +122,7 @@ def fetch(exchange: str, symbol: str, timeframe: str, limit: int, market_type: s
 
 @cli.command()
 @click.option("--strategy", "-st", type=click.Choice(StrategyRegistry.list_ids()), default="ma_cross", help="策略")
-@click.option("--exchange", "-e", default="binance", help="交易所ID")
+@click.option("--exchange", "-e", default=TradingConstants.DEFAULT_EXCHANGE, help="交易所ID")
 @click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--capital", "-c", default=10000, type=float, help="初始资金")
@@ -183,7 +183,7 @@ def backtest(strategy: str, exchange: str, symbol: str, timeframe: str, capital:
 
 @cli.command()
 @click.option("--strategy", "-st", type=click.Choice(StrategyRegistry.list_ids()), default="ma_cross", help="策略")
-@click.option("--exchange", "-e", default="binance", help="交易所ID")
+@click.option("--exchange", "-e", default=TradingConstants.DEFAULT_EXCHANGE, help="交易所ID")
 @click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")
@@ -251,7 +251,7 @@ def trade(strategy: str, exchange: str, symbol: str, timeframe: str, market_type
 
 @cli.command()
 @click.option("--strategy", "-st", type=click.Choice(StrategyRegistry.list_ids()), default="ma_cross", help="策略")
-@click.option("--exchange", "-e", default="binance", help="交易所ID")
+@click.option("--exchange", "-e", default=TradingConstants.DEFAULT_EXCHANGE, help="交易所ID")
 @click.option("--symbol", "-s", default=TradingConstants.DEFAULT_SYMBOL, help="交易对")
 @click.option("--timeframe", "-t", default="1h", help="K线周期")
 @click.option("--market-type", "-m", type=click.Choice(["spot", "swap"]), default="spot")

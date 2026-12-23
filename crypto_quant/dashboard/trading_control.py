@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 from core.engine import TradingEngine
 from data.storage import DataStorage
 from exchange.config_manager import get_exchange_config
+from config.constants import TradingConstants
 from strategy.grid import GridStrategy  # noqa: F401 - triggers registration
 from strategy.ma_cross import MACrossStrategy  # noqa: F401
 from strategy.macd import MACDStrategy  # noqa: F401
@@ -49,7 +50,11 @@ def _verify_symbol_exists(cfg: dict, symbol: str) -> None:
     from exchange.config_manager import market_type_from_config
     from exchange.factory import normalize_symbol
 
-    exchange_id = cfg.get("exchange_id") or cfg.get("id") or "binance"
+    exchange_id = (
+        cfg.get("exchange_id")
+        or cfg.get("id")
+        or TradingConstants.DEFAULT_EXCHANGE
+    )
     market_type = market_type_from_config(cfg)
     normalized = normalize_symbol(symbol, market_type)
 
@@ -59,12 +64,15 @@ def _verify_symbol_exists(cfg: dict, symbol: str) -> None:
         markets = cached[1]
     else:
         try:
-            connector = ExchangeFactory.create_public(exchange_id)
+            connector = ExchangeFactory.create_public(exchange_id, market_type)
+            # Public connectors are shared; shorten the timeout only for this
+            # probe and restore it so other requests keep their normal budget.
+            original_timeout = connector.exchange.timeout
+            connector.exchange.timeout = 3000
             try:
-                connector.exchange.timeout = 3000
                 markets = set(connector.exchange.load_markets().keys())
             finally:
-                connector.exchange.close()
+                connector.exchange.timeout = original_timeout
             _MARKET_CACHE[exchange_id] = (now, markets)
         except Exception as e:
             logger.warning(f"Symbol pre-check skipped for {exchange_id}: {e}")
@@ -242,7 +250,40 @@ class TradingController:
             return self._status_locked()
 
     def history(self, limit: int = 50, offset: int = 0) -> Dict[str, Any]:
-        """Load persisted order/trade records across engine restarts."""
+        """Return live exchange fills for the active account.
+
+        Real accounts (sandbox/live) read fills straight from the exchange so
+        the UI never shows locally simulated rows. Persisted storage remains a
+        fallback when no account config exists or the exchange is unreachable.
+        """
+        from exchange.config_manager import list_exchange_configs
+        from portfolio.account_service import fetch_account_snapshot
+
+        cfg = self._config
+        if not cfg:
+            configs = list_exchange_configs()
+            for candidate in configs:
+                if candidate.get("sandbox") is True and candidate.get("exchange_id") == "okx":
+                    cfg = candidate
+                    break
+            if cfg is None and configs:
+                cfg = configs[0]
+
+        engine = self._engine
+        is_dry_run = bool(engine is not None and getattr(engine, "dry_run", False))
+        if cfg and not is_dry_run:
+            try:
+                snapshot = fetch_account_snapshot(cfg)
+                trades = snapshot.get("trades", [])
+                limit = max(1, min(int(limit), 500))
+                offset = max(0, int(offset))
+                return {
+                    "trades": trades[offset:offset + limit],
+                    "total": len(trades),
+                }
+            except Exception as e:
+                logger.warning(f"Failed to load exchange trade history: {e}")
+
         with self._lock:
             if self._storage is None:
                 self._storage = DataStorage()
@@ -282,6 +323,8 @@ class TradingController:
                     "mark_price": 0.0,
                     "unrealized_pnl": 0.0,
                     "position_value": 0.0,
+                    "order_id": None,
+                    "opened_at": None,
                 },
                 "last_price": None,
                 "last_signal": None,
@@ -309,6 +352,7 @@ class TradingController:
                     else None
                 ),
                 "cost": float(trade.order.cost or 0),
+                "fee": float(getattr(trade, "fee", 0) or getattr(trade.order, "fee", 0) or 0),
                 "status": (
                     "simulated"
                     if engine.dry_run and trade.order.status.value == "filled"

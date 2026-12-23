@@ -329,10 +329,11 @@ def build_kline_chart(ohlcv_df: pd.DataFrame, symbol: str = TradingConstants.DEF
     )
 
 
-def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
-    from dashboard.common import fetch_real_market_data
+def build_compare_charts(days: int = 60, capital: float = 10000, df=None) -> dict:
+    from dashboard.common import fetch_real_market_data, market_data_source
 
-    df = fetch_real_market_data(days)
+    if df is None:
+        df = fetch_real_market_data(days)
     results = {}
     for sid, info in StrategyRegistry.list_all().items():
         strat = info["cls"]()
@@ -357,6 +358,9 @@ def build_compare_charts(days: int = 60, capital: float = 10000) -> dict:
 
     charts = {
         "compare_list": compare_list,
+        "source": market_data_source(
+            df, TradingConstants.DEFAULT_SYMBOL, "1h",
+        ),
     }
 
     charts["return_bar"] = _make_response(

@@ -1,5 +1,17 @@
 """Translate exchange errors into actionable Chinese messages."""
 
+
+class OrderPlacementUncertain(Exception):
+    """Raised when an order submission timed out and its state is unknown.
+
+    The caller must reconcile by client order id before retrying; blindly
+    retrying a placement can create a duplicate order.
+    """
+
+    def __init__(self, message: str, client_order_id: str = ""):
+        super().__init__(message)
+        self.client_order_id = client_order_id
+
 ERROR_HINTS = {
     "50123": (
         "OKX API Key 没有该币种的交易权限（50123）。请在 OKX「模拟盘 → API」中编辑该 Key，"

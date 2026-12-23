@@ -85,7 +85,10 @@ apiClient.interceptors.response.use(
 apiClient.interceptors.response.use(
   (response) => {
     const data = response.data;
-    if (data?.error || data?.success === false) return Promise.reject(data);
+    // Only explicit success=false marks an API failure. Some endpoints return
+    // a status payload with a runtime `error` field (e.g. dashboard summary,
+    // trading status) that must not be treated as a failed request.
+    if (data?.success === false) return Promise.reject(data);
     return data;
   },
   (error) => {

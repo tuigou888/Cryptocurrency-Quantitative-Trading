@@ -57,6 +57,8 @@ def api_list_exchanges():
                 },
             )
             return jsonify({"success": True})
+        except ValueError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
         except Exception as e:
             return jsonify({"success": False, "error": str(e)}), 500
     return jsonify(list_exchange_configs())
@@ -99,6 +101,8 @@ def api_save_exchange(config_id):
             },
         )
         return jsonify({"success": True})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 400
 

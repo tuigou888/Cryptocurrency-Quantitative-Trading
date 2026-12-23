@@ -54,7 +54,7 @@ class ExecutionSimulator:
 
     def __init__(
         self,
-        exchange_id: str = "binance",
+        exchange_id: str = "okx",
         latency_ms: float = ExecutionConstants.DEFAULT_LATENCY_MS,
         latency_std_ms: float = 20.0,
         market_impact_factor: float = ExecutionConstants.MARKET_IMPACT_MULTIPLIER,

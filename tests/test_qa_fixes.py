@@ -201,17 +201,25 @@ def test_bars_per_day_timeframes():
 def test_kline_limit_follows_timeframe(monkeypatch, timeframe, expected):
     import ccxt
 
-    seen = {}
+    seen = {"calls": []}
+    base_ts = 1700000000000
 
-    def candles(exchange, symbol, tf, limit, **kwargs):
-        seen["limit"] = limit
+    def candles(exchange, symbol, tf, since=None, limit=None, **kwargs):
         seen["tf"] = tf
-        return [[1700000000000, 11, 13, 10, 12, 99]]
+        seen["calls"].append({"since": since, "limit": limit})
+        if since is not None:
+            return [[since, 11, 13, 10, 12, 99]]
+        return [[base_ts + i * 60000, 11, 13, 10, 12, 99] for i in range(limit or 0)]
 
-    monkeypatch.setattr(ccxt.binance, "fetch_ohlcv", candles)
+    monkeypatch.setattr(ccxt.okx, "fetch_ohlcv", candles)
     common.fetch_real_market_data(1, "BTC/USDT", timeframe)
     assert seen["tf"] == timeframe
-    assert seen["limit"] == expected
+    if expected <= 300:
+        assert seen["calls"][0]["limit"] == expected
+    else:
+        # OKX caps a single request at 300 rows; larger requests paginate.
+        assert seen["calls"][0]["limit"] == 300
+        assert len(seen["calls"]) > 1
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +252,7 @@ def test_health_ready_returns_200_even_if_exchange_degraded(monkeypatch):
     fake = Mock()
     fake.health_check.return_value = False
     monkeypatch.setattr("exchange.ccxt_connector.ExchangeFactory.create_public",
-                        lambda exchange_id: fake)
+                        lambda *args, **kwargs: fake)
     client = app.test_client()
     response = client.get("/health/ready")
     assert response.status_code == 200

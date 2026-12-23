@@ -133,7 +133,7 @@ class TestConstants:
 
     def test_trading_constants(self):
         from config.constants import TradingConstants
-        assert TradingConstants.DEFAULT_EXCHANGE == "binance"
+        assert TradingConstants.DEFAULT_EXCHANGE == "okx"
         assert TradingConstants.DEFAULT_SYMBOL == "BTC/USDT"
         assert TradingConstants.DEFAULT_MARKET_TYPE == "spot"
 

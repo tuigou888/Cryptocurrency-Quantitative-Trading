@@ -30,7 +30,7 @@ pytest tests/ --cov=. --cov-report=html
 
 # CLI commands (via click)
 python main.py backtest --strategy ma_cross --symbol BTC/USDT --capital 10000
-python main.py trade --strategy rsi --exchange binance --dry-run
+python main.py trade --strategy rsi --exchange okx --dry-run
 python main.py signal --strategy ma_cross --symbol BTC/USDT
 python main.py status
 

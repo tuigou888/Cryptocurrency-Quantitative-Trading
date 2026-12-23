@@ -104,7 +104,7 @@ def migrate(sqlite_path: Path, dry_run: bool = False) -> Dict[str, int]:
 
     position_columns = (
         "config_id", "symbol", "side", "size", "entry_price", "mark_price",
-        "unrealized_pnl", "leverage", "updated_at",
+        "unrealized_pnl", "leverage", "order_id", "opened_at", "updated_at",
     )
     position_rows = _sqlite_rows(src, "position_snapshots", position_columns)
     report["position_snapshots"] = len(position_rows)
@@ -114,8 +114,8 @@ def migrate(sqlite_path: Path, dry_run: bool = False) -> Dict[str, int]:
                 """
                 INSERT INTO position_snapshots
                     (config_id, symbol, side, size, entry_price, mark_price,
-                     unrealized_pnl, leverage, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     unrealized_pnl, leverage, order_id, opened_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [tuple(r) for r in batch],
             )

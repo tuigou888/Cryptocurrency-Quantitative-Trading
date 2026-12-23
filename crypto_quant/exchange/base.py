@@ -68,9 +68,12 @@ class Order:
     filled: float = 0.0
     remaining: float = 0.0
     cost: float = 0.0
+    fee: float = 0.0
+    fee_currency: str = ""
     timestamp: datetime = field(default_factory=datetime.now)
     exchange: str = ""
     params: dict[str, Any] = field(default_factory=dict)
+    client_order_id: str = ""
 
 
 @dataclass
@@ -84,6 +87,8 @@ class Position:
     leverage: int = 1
     liquidation_price: float = 0.0
     exchange: str = ""
+    order_id: Optional[str] = None
+    opened_at: Optional[str] = None
 
 
 @dataclass

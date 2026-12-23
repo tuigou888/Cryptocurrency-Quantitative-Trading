@@ -1,7 +1,7 @@
 import logging
-from typing import Tuple
+from datetime import datetime
+from typing import Optional, Tuple
 import ccxt
-import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -13,7 +13,10 @@ from strategy.grid import GridStrategy  # noqa: F401
 from strategy.macd import MACDStrategy  # noqa: F401
 from backtest.engine import BacktestEngine, BacktestResult
 from config.constants import TradingConstants
+from config.settings import settings
+from exchange.base import MarketType
 from exchange.ccxt_connector import ExchangeFactory
+from dashboard.cache import chart_cache
 
 
 class MarketDataUnavailable(Exception):
@@ -39,21 +42,41 @@ def _bars_per_day(timeframe: str) -> float:
     return mapping.get(timeframe, 24)
 
 
+def market_data_exchange() -> str:
+    """Return the exchange used for public market data (defaults to OKX)."""
+    return (
+        settings.trading.get("default_exchange")
+        or TradingConstants.DEFAULT_EXCHANGE
+    )
+
+
+MARKET_DATA_FAILURE_TTL = 15  # avoid re-blocking every page while upstream is down
+
+
 def fetch_real_market_data(days=60, symbol=TradingConstants.DEFAULT_SYMBOL, timeframe="1h"):
+    # Derive the bar count from the requested timeframe instead of assuming
+    # hourly candles. Cap at 10000 bars so huge requests stay bounded.
+    limit = max(1, min(int(days * _bars_per_day(timeframe)), 10000))
+    exchange_id = market_data_exchange()
+    cache_key = f"market_df:{exchange_id}:{symbol}:{timeframe}:{limit}"
+    cached = chart_cache.get(cache_key)
+    if cached is not None:
+        return cached.copy()
+
+    # A recent failure short-circuits so switching pages during an upstream
+    # outage does not pay the network timeout for every request.
+    failure_key = f"market_df_fail:{exchange_id}"
+    if chart_cache.get(failure_key):
+        raise MarketDataUnavailable
+
     try:
-        connector = ExchangeFactory.create_public("binance")
-        try:
-            # Derive the bar count from the requested timeframe instead of
-            # assuming hourly candles. Cap at 10000 bars (10 pagination calls)
-            # so huge requests stay bounded.
-            limit = max(1, min(int(days * _bars_per_day(timeframe)), 10000))
-            candles = connector.get_ohlcv(symbol, timeframe, limit=limit)
-        finally:
-            connector.exchange.close()
+        connector = ExchangeFactory.create_public(exchange_id, MarketType.SPOT)
+        candles = connector.get_ohlcv(symbol, timeframe, limit=limit)
         if not candles:
             raise ValueError("Empty OHLCV response")
-    except (ccxt.BaseError, ValueError) as e:
+    except (ccxt.BaseError, ValueError, RuntimeError) as e:
         logger.warning("Market data unavailable: %s", type(e).__name__)
+        chart_cache.set(failure_key, True, ttl=MARKET_DATA_FAILURE_TTL)
         raise MarketDataUnavailable from e
 
     df = pd.DataFrame([
@@ -68,26 +91,35 @@ def fetch_real_market_data(days=60, symbol=TradingConstants.DEFAULT_SYMBOL, time
         for c in candles
     ])
     df.set_index("timestamp", inplace=True)
-    logger.info(f"Fetched {len(df)} real bars from Binance for {symbol} {timeframe}")
+    chart_cache.set(cache_key, df)
+    logger.info(
+        f"Fetched {len(df)} real bars from {exchange_id.upper()} for {symbol} {timeframe}"
+    )
     return df
 
 
-def generate_sample_data(days: int = 60) -> pd.DataFrame:
-    np.random.seed(42)
-    periods = days * 24
-    dates = pd.date_range(end=pd.Timestamp.now(), periods=periods, freq="1h")
-    price = 40000
-    prices = []
-    for _ in range(periods):
-        price *= (1 + np.random.normal(0.0001, 0.008))
-        prices.append(price)
-    return pd.DataFrame({
-        "open": [p * (1 + np.random.uniform(-0.002, 0.002)) for p in prices],
-        "high": [p * (1 + abs(np.random.normal(0, 0.005))) for p in prices],
-        "low": [p * (1 - abs(np.random.normal(0, 0.005))) for p in prices],
-        "close": prices,
-        "volume": [np.random.uniform(100, 2000) for _ in range(periods)],
-    }, index=dates)
+def market_data_source(
+    df: Optional[pd.DataFrame] = None,
+    symbol: str = TradingConstants.DEFAULT_SYMBOL,
+    timeframe: str = "1h",
+) -> dict:
+    """Return provenance metadata for public market candles (OKX by default)."""
+    exchange_id = market_data_exchange()
+    meta = {
+        "type": "market",
+        "exchange": exchange_id,
+        "exchange_name": exchange_id.upper(),
+        "symbol": symbol,
+        "timeframe": timeframe,
+        "fetched_at": datetime.now().isoformat(),
+    }
+    if df is not None and not df.empty:
+        meta["bars"] = int(len(df))
+        first = df.index[0]
+        last = df.index[-1]
+        meta["start"] = str(first.isoformat() if hasattr(first, "isoformat") else first)
+        meta["end"] = str(last.isoformat() if hasattr(last, "isoformat") else last)
+    return meta
 
 
 def run_backtest(strategy_id: str, days: int = 60, capital: float = 10000,

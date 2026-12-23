@@ -41,12 +41,14 @@
               <div class="exchange-meta">
                 <span class="meta-chip">{{ ex.exchange_id }}</span>
                 <span class="meta-chip">{{ ex.market_type === 'swap' ? '永续合约' : '现货' }}</span>
+                <span v-if="ex.market_type === 'swap'" class="meta-chip">{{ ex.leverage ?? 1 }}x · {{ marginModeLabel(ex.margin_mode) }}</span>
+                <span v-if="ex.market_type === 'swap'" class="meta-chip">{{ positionModeLabel(ex.position_mode) }}</span>
               </div>
               <div class="exchange-status" :class="ex.status">
                 <span class="status-dot"></span>
-                {{ ex.status === 'connected' ? '已连接' : '未连接' }}
+                {{ statusLabel(ex) }}
               </div>
-              <div v-if="ex.last_message && ex.status === 'connected'" class="exchange-message">
+              <div v-if="ex.last_message && ex.status !== 'unknown'" class="exchange-message">
                 {{ ex.last_message }}
               </div>
             </div>
@@ -98,8 +100,8 @@
               <div class="form-group">
                 <label for="ex-exchange">交易所</label>
                 <select id="ex-exchange" v-model="form.exchange_id" :disabled="Boolean(editingId)">
-                  <option value="binance">Binance</option>
                   <option value="okx">OKX</option>
+                  <option value="binance">Binance</option>
                   <option value="bybit">Bybit</option>
                 </select>
               </div>
@@ -115,6 +117,31 @@
                 <select id="ex-market" v-model="form.market_type">
                   <option value="spot">现货</option>
                   <option value="swap">永续合约</option>
+                </select>
+              </div>
+              <div v-if="form.market_type === 'swap'" class="form-group">
+                <label for="ex-leverage">杠杆倍数</label>
+                <input id="ex-leverage" v-model.number="form.leverage" type="number" min="1" max="125" step="1" />
+              </div>
+              <div v-if="form.market_type === 'swap'" class="form-group">
+                <label for="ex-margin-mode">保证金模式</label>
+                <select id="ex-margin-mode" v-model="form.margin_mode">
+                  <option value="cross">全仓 (cross)</option>
+                  <option value="isolated">逐仓 (isolated)</option>
+                </select>
+              </div>
+              <div v-if="form.market_type === 'swap'" class="form-group">
+                <label for="ex-position-mode">持仓模式</label>
+                <select id="ex-position-mode" v-model="form.position_mode">
+                  <option value="net">单向持仓 (net)</option>
+                  <option value="hedge">双向持仓 (hedge)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="ex-order-type">默认下单类型</label>
+                <select id="ex-order-type" v-model="form.default_order_type">
+                  <option value="market">市价单</option>
+                  <option value="limit">限价单</option>
                 </select>
               </div>
               <div v-if="form.exchange_id === 'okx'" class="form-group">
@@ -155,7 +182,7 @@
 import { ref, onMounted, onUnmounted } from 'vue';
 import Icons from '@components/Icons.vue';
 import { exchangeApi } from '@shared/api';
-import type { ExchangeConfig } from '@shared/types';
+import type { DefaultOrderType, ExchangeConfig, MarginMode, PositionMode } from '@shared/types';
 import { useToast } from '@composables/useToast';
 
 const { success, error: showError } = useToast();
@@ -164,11 +191,35 @@ const exchanges = ref<ExchangeConfig[]>([]);
 const loading = ref(true);
 const editingId = ref<string | null>(null);
 const showModal = ref(false);
-const emptyForm = () => ({
-  name: '', exchange_id: 'binance', api_key: '', secret: '', password: '',
+interface ExchangeForm {
+  name: string
+  exchange_id: string
+  api_key: string
+  secret: string
+  password: string
+  sandbox: boolean
+  market_type: string
+  leverage: number
+  margin_mode: MarginMode
+  position_mode: PositionMode
+  default_order_type: DefaultOrderType
+}
+
+const emptyForm = (): ExchangeForm => ({
+  name: '', exchange_id: 'okx', api_key: '', secret: '', password: '',
   sandbox: true, market_type: 'spot',
+  leverage: 1, margin_mode: 'cross', position_mode: 'net',
+  default_order_type: 'market',
 });
-const form = ref(emptyForm());
+
+function marginModeLabel(mode?: string): string {
+  return mode === 'isolated' ? '逐仓' : '全仓';
+}
+
+function positionModeLabel(mode?: string): string {
+  return mode === 'hedge' ? '双向持仓' : '单向持仓';
+}
+const form = ref<ExchangeForm>(emptyForm());
 const abortController = new AbortController();
 
 function openAdd() {
@@ -187,6 +238,10 @@ function openEdit(ex: ExchangeConfig) {
     password: '',
     sandbox: ex.sandbox !== false,
     market_type: ex.market_type || 'spot',
+    leverage: ex.leverage ?? 1,
+    margin_mode: ex.margin_mode || 'cross',
+    position_mode: ex.position_mode || 'net',
+    default_order_type: ex.default_order_type || 'market',
   };
   showModal.value = true;
 }
@@ -205,6 +260,9 @@ async function loadExchanges() {
   loading.value = true;
   try {
     exchanges.value = await exchangeApi.listExchanges(abortController.signal) || [];
+    // Probe each config so the card reflects a real recent connection result
+    // instead of a stale in-memory status from the backend.
+    await Promise.allSettled(exchanges.value.map(ex => probeConnection(ex.id)));
   } catch (e) {
     showError((e as { error?: string }).error || '加载配置失败');
   } finally {
@@ -212,10 +270,38 @@ async function loadExchanges() {
   }
 }
 
+function statusLabel(ex: ExchangeConfig): string {
+  if (ex.status === 'connected') return '已连接';
+  if (ex.status === 'checking') return '检测中...';
+  if (ex.status === 'unknown') return '未检测';
+  return '未连接';
+}
+
+async function probeConnection(id: string) {
+  const item = exchanges.value.find(ex => ex.id === id);
+  if (!item || testingId.value === id) return;
+  item.status = 'checking';
+  try {
+    const result = await exchangeApi.testConnection(id);
+    item.status = 'connected';
+    item.last_message = (result as { message?: string }).message || '';
+    item.last_tested_at = new Date().toISOString();
+  } catch (e: unknown) {
+    item.status = 'disconnected';
+    const err = e as Record<string, string>;
+    item.last_message = err.error || err.message || '连接失败';
+  }
+}
+
 async function saveExchange() {
   try {
     const data = form.value;
     if (!data.name.trim()) return showError('请填写名称');
+    const leverage = Number(data.leverage);
+    if (!Number.isInteger(leverage) || leverage < 1 || leverage > 125) {
+      return showError('杠杆倍数必须是 1 到 125 之间的整数');
+    }
+    data.leverage = leverage;
     if (!editingId.value) {
       if (!data.api_key || !data.secret || (data.exchange_id === 'okx' && !data.password)) {
         return showError('请填写名称和完整 API 凭据');
@@ -263,19 +349,13 @@ async function testConn(id: string) {
   if (testingId.value) return;
   testingId.value = id;
   try {
-    const result = await exchangeApi.testConnection(id);
+    await probeConnection(id);
     const item = exchanges.value.find(ex => ex.id === id);
-    if (item) {
-      item.status = 'connected';
-      item.last_message = (result as { message?: string }).message || '';
-      item.last_tested_at = new Date().toISOString();
+    if (item?.status === 'connected') {
+      success(item.last_message || '连接测试成功');
+    } else {
+      showError('连接失败: ' + (item?.last_message || '未知错误'));
     }
-    success((result as { message?: string }).message || '连接测试成功');
-  } catch (e: unknown) {
-    const item = exchanges.value.find(ex => ex.id === id);
-    if (item) item.status = 'disconnected';
-    const err = e as Record<string, string>
-    showError('连接失败: ' + (err.error || err.message || '未知错误'));
   } finally {
     testingId.value = null;
   }
@@ -366,7 +446,15 @@ onMounted(() => { loadExchanges(); });
   color: var(--color-success);
 }
 
-.exchange-status:not(.connected) {
+.exchange-status.checking {
+  color: var(--text-muted);
+}
+
+.exchange-status.unknown {
+  color: var(--text-muted);
+}
+
+.exchange-status.disconnected {
   color: var(--color-danger);
 }
 

@@ -47,6 +47,8 @@ class Signal:
     confidence: float = 1.0
     reason: str = ""
     timestamp: Optional[pd.Timestamp] = None
+    reduce_only: Optional[bool] = None
+    position_side: Optional[str] = None
 
 
 @dataclass

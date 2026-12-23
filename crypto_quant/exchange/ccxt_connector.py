@@ -1,10 +1,13 @@
+import threading
 import time
+import uuid
 from datetime import datetime
 from typing import Callable, Dict, Optional
 
 import ccxt
 
 from exchange.factory import create_exchange_instance
+from exchange.errors import describe_exchange_error, OrderPlacementUncertain
 from exchange.base import (
     BaseExchange, Ticker, OHLCV, Order, Position, Balance,
     AccountInfo, OrderSide, OrderType, OrderStatus, MarketType,
@@ -17,10 +20,12 @@ from utils.structured_logging import structured_logger
 from config.constants import TradingConstants
 
 
-# Exceptions that should trigger a retry
+# Exceptions that should trigger a retry for idempotent reads.
+# Note: ExchangeError is intentionally excluded — it covers business errors
+# (invalid order, insufficient funds, permission errors) that must not be
+# retried. Order placement never uses this retry path at all.
 RETRYABLE_EXCEPTIONS = (
     ccxt.NetworkError,
-    ccxt.ExchangeError,
     ccxt.RequestTimeout,
 )
 
@@ -30,6 +35,15 @@ NON_RETRYABLE_EXCEPTIONS = (
     ccxt.InvalidOrder,
     ccxt.AuthenticationError,
 )
+
+
+def _to_float_optional(value) -> Optional[float]:
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class CcxtConnector(BaseExchange):
@@ -56,11 +70,15 @@ class CcxtConnector(BaseExchange):
             exchange_config = settings.exchanges.get(self.exchange_id)
             if not exchange_config:
                 raise ValueError(f"Exchange '{self.exchange_id}' not found in config")
+            options = dict(exchange_config.get("public_options", {}))
+            if self.market_type in (MarketType.SWAP, MarketType.FUTURE):
+                options.setdefault("defaultType", "swap")
             return create_exchange_instance(
                 exchange_id=self.exchange_id,
                 public_only=True,
-                options=exchange_config.get("public_options", {}),
+                options=options,
                 rate_limit=exchange_config.get("rate_limit", 1000),
+                market_type=self.market_type,
             )
 
         # Prefer an explicit config (e.g. a saved sandbox/demo account) over
@@ -127,6 +145,11 @@ class CcxtConnector(BaseExchange):
     def _convert_order_type(self, order_type: OrderType) -> str:
         return order_type.value
 
+    @staticmethod
+    def _generate_client_order_id() -> str:
+        """Build an exchange-safe client order id ([a-z0-9], max 32 chars)."""
+        return f"cq{int(time.time() * 1000)}{uuid.uuid4().hex[:16]}"
+
     def _parse_order(self, raw: dict) -> Order:
         status_map = {
             "open": OrderStatus.OPEN,
@@ -144,6 +167,18 @@ class CcxtConnector(BaseExchange):
         ts = raw.get("timestamp")
         timestamp = datetime.fromtimestamp(ts / 1000) if ts else datetime.now()
 
+        fee = 0.0
+        fee_currency = ""
+        fee_obj = raw.get("fee")
+        if isinstance(fee_obj, dict):
+            fee = abs(float(fee_obj.get("cost") or 0))
+            fee_currency = str(fee_obj.get("currency") or "")
+        elif raw.get("fees"):
+            for item in raw.get("fees") or []:
+                if isinstance(item, dict):
+                    fee += abs(float(item.get("cost") or 0))
+                    fee_currency = fee_currency or str(item.get("currency") or "")
+
         return Order(
             id=str(raw.get("id", "")),
             symbol=raw.get("symbol", ""),
@@ -155,9 +190,12 @@ class CcxtConnector(BaseExchange):
             filled=float(raw.get("filled", 0) or 0),
             remaining=float(raw.get("remaining", 0) or 0),
             cost=float(raw.get("cost", 0) or 0),
+            fee=fee,
+            fee_currency=fee_currency,
             timestamp=timestamp,
             exchange=self.exchange_id,
             params=raw.get("info", {}),
+            client_order_id=str(raw.get("clientOrderId") or ""),
         )
 
     def _parse_ticker(self, raw: dict) -> Ticker:
@@ -201,18 +239,85 @@ class CcxtConnector(BaseExchange):
 
         raise last_error
 
+    def _max_ohlcv_limit(self) -> int:
+        """Return the maximum OHLCV rows accepted by one exchange request."""
+        try:
+            features = (self._exchange.features or {})
+            if self.market_type in (MarketType.SWAP, MarketType.FUTURE):
+                market_features = features.get("swap") or {}
+                # Linear/inverse swaps (e.g. OKX) nest limits under the
+                # subtype instead of exposing fetchOHLCV directly on swap.
+                for sub in ("linear", "inverse"):
+                    nested = market_features.get(sub)
+                    if isinstance(nested, dict):
+                        limit = (nested.get("fetchOHLCV") or {}).get("limit")
+                        if isinstance(limit, int) and limit > 0:
+                            return limit
+            else:
+                market_features = features.get("spot") or {}
+            for candidate in (
+                (market_features.get("fetchOHLCV") or {}).get("limit"),
+                ((features.get("default") or {}).get("fetchOHLCV") or {}).get("limit"),
+            ):
+                if isinstance(candidate, int) and candidate > 0:
+                    return candidate
+        except Exception:
+            pass
+        return 1000
+
+    def _fetch_ohlcv_raw(self, symbol: str, timeframe: str, limit: int) -> list:
+        """Fetch OHLCV rows, paginating when ``limit`` exceeds the page size.
+
+        OKX caps a single candlesticks request at 300 rows, so a 60-day hourly
+        chart or backtest needs multiple requests. Walk forward from the start
+        of the requested window and de-duplicate by timestamp.
+        """
+        max_limit = self._max_ohlcv_limit()
+        if limit <= max_limit:
+            return self._exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
+
+        timeframe_ms = int(self._exchange.parse_timeframe(timeframe)) * 1000
+        now = int(self._exchange.milliseconds())
+        since = now - limit * timeframe_ms
+        collected: Dict[int, list] = {}
+        max_calls = (limit + max_limit - 1) // max_limit + 3
+        call_count = 0
+
+        while since < now and len(collected) < limit and call_count < max_calls:
+            remaining = min(max_limit, limit - len(collected))
+            batch = self._exchange.fetch_ohlcv(
+                symbol, timeframe, since=since, limit=remaining
+            )
+            call_count += 1
+            if not batch:
+                break
+            added = 0
+            for candle in batch:
+                timestamp = int(candle[0])
+                if timestamp not in collected:
+                    collected[timestamp] = candle
+                    added += 1
+            if added == 0:
+                break
+            next_since = int(batch[-1][0]) + timeframe_ms
+            if next_since <= since:
+                break
+            since = next_since
+
+        if not collected:
+            return []
+        ordered = [collected[timestamp] for timestamp in sorted(collected)]
+        return ordered[-limit:]
+
     def get_ohlcv(self, symbol: str, timeframe: str = "1h", limit: int = 100) -> list:
         if not self._circuit_breaker.can_execute():
             raise RuntimeError(f"Circuit breaker open for {self.exchange_id}")
 
         last_error = None
         attempts = 1 if self.public_only else 3
-        params = {}
-        if self.public_only and limit > 1000:
-            params = {"paginate": True, "paginationCalls": (limit + 999) // 1000, "maxRetries": 1}
         for attempt in range(attempts):
             try:
-                raw_candles = self._exchange.fetch_ohlcv(symbol, timeframe, limit=limit, params=params)
+                raw_candles = self._fetch_ohlcv_raw(symbol, timeframe, limit)
                 self._circuit_breaker.record_success()
                 candles = []
                 for c in raw_candles:
@@ -248,9 +353,23 @@ class CcxtConnector(BaseExchange):
 
     def create_order(self, symbol: str, side: OrderSide, order_type: OrderType,
                      amount: float, price: Optional[float] = None, params: dict = None) -> Order:
-        params = params or {}
+        """Submit an order exactly once using a client order id for idempotency.
 
-        def _create():
+        Order placement is NOT retried: if the request times out the exchange
+        may already have accepted it, and a blind retry would create a
+        duplicate position. Instead, after an ambiguous transport failure we
+        query by ``clientOrderId`` and return the existing order when found.
+        """
+        params = dict(params or {})
+        client_order_id = str(
+            params.get("clientOrderId") or params.get("clOrdId") or ""
+        ).strip()
+        if not client_order_id:
+            client_order_id = self._generate_client_order_id()
+        params["clientOrderId"] = client_order_id
+        params.pop("clOrdId", None)
+
+        try:
             raw = self._exchange.create_order(
                 symbol=symbol,
                 type=self._convert_order_type(order_type),
@@ -260,15 +379,20 @@ class CcxtConnector(BaseExchange):
                 params=params,
             )
             order = self._parse_order(raw)
+            if not order.client_order_id:
+                order.client_order_id = client_order_id
             log_symbol = order.symbol or symbol
             log_amount = order.amount or amount
             log_price = order.price or price
             price_text = f"@ {log_price}" if log_price else "@ market"
-            logger.info(f"Order created: {order.side.value} {log_amount} {log_symbol} {price_text}")
+            logger.info(
+                f"Order created: {order.side.value} {log_amount} {log_symbol} {price_text} "
+                f"(clientOrderId={client_order_id})"
+            )
             structured_logger.audit(
                 action="order_created",
                 entity="order",
-                entity_id=order.id,
+                entity_id=order.id or client_order_id,
                 details={
                     "symbol": log_symbol,
                     "side": order.side.value,
@@ -276,17 +400,24 @@ class CcxtConnector(BaseExchange):
                     "amount": log_amount,
                     "price": log_price or 0,
                     "exchange": self.exchange_id,
+                    "client_order_id": client_order_id,
                 },
             )
             return order
-
-        try:
-            return self._with_retry(_create)
-        except Exception as e:
+        except ccxt.NetworkError as e:
+            # Ambiguous outcome: the exchange may or may not have accepted the
+            # order. Reconcile by client order id instead of resubmitting.
+            logger.warning(
+                f"Order submission uncertain for {symbol} "
+                f"(clientOrderId={client_order_id}): {e}; reconciling"
+            )
+            existing = self._reconcile_uncertain_order(client_order_id, symbol)
+            if existing is not None:
+                return existing
             structured_logger.audit(
-                action="order_creation_failed",
+                action="order_creation_uncertain",
                 entity="order",
-                entity_id="unknown",
+                entity_id=client_order_id,
                 details={
                     "symbol": symbol,
                     "side": side.value,
@@ -296,7 +427,62 @@ class CcxtConnector(BaseExchange):
                     "error": str(e),
                 },
             )
+            raise OrderPlacementUncertain(
+                f"下单结果未知（{symbol}，clientOrderId={client_order_id}）：{e}。"
+                "已停止自动重试，请先按客户端订单号对账后再决定是否重下。",
+                client_order_id=client_order_id,
+            ) from e
+        except Exception as e:
+            structured_logger.audit(
+                action="order_creation_failed",
+                entity="order",
+                entity_id=client_order_id,
+                details={
+                    "symbol": symbol,
+                    "side": side.value,
+                    "amount": amount,
+                    "price": price,
+                    "exchange": self.exchange_id,
+                    "error": str(e),
+                    "client_order_id": client_order_id,
+                },
+            )
             raise
+
+    def _reconcile_uncertain_order(self, client_order_id: str,
+                                   symbol: str) -> Optional[Order]:
+        """Look up an order by client id after an ambiguous submission."""
+        try:
+            return self.get_order_by_client_id(client_order_id, symbol)
+        except Exception as e:
+            logger.warning(
+                f"Reconciliation lookup failed for clientOrderId={client_order_id}: {e}"
+            )
+            return None
+
+    def get_order_by_client_id(self, client_order_id: str,
+                               symbol: str) -> Optional[Order]:
+        """Fetch an order using its client order id; ``None`` when not found."""
+        if not client_order_id:
+            return None
+
+        def _fetch():
+            try:
+                raw = self._exchange.fetch_order(
+                    client_order_id, symbol, {"clientOrderId": client_order_id}
+                )
+            except ccxt.OrderNotFound:
+                return None
+            if not raw:
+                return None
+            order = self._parse_order(raw)
+            order.client_order_id = client_order_id
+            return order
+
+        try:
+            return self._with_retry(_fetch, max_retries=2)
+        except ccxt.OrderNotFound:
+            return None
 
     def cancel_order(self, order_id: str, symbol: str) -> Order:
         def _cancel():
@@ -367,11 +553,32 @@ class CcxtConnector(BaseExchange):
                             total=float(amounts),
                         ))
 
-            total_equity = float(raw.get("total", {}).get("USDT", 0) or 0)
+            total_equity = None
+            unrealized_pnl = 0.0
+            info = raw.get("info")
+            data = info.get("data") if isinstance(info, dict) else None
+            if isinstance(data, list) and data and isinstance(data[0], dict):
+                account = data[0]
+                total_equity = _to_float_optional(account.get("totalEq"))
+                details = account.get("details") or []
+                if isinstance(details, list):
+                    unrealized_pnl = sum(
+                        float(item.get("upl") or 0)
+                        for item in details
+                        if isinstance(item, dict)
+                    )
+            if total_equity is None or total_equity <= 0:
+                total = raw.get("total", {})
+                total_equity = float(total.get("USDT", 0) or 0) if isinstance(total, dict) else 0.0
+
+            free = raw.get("free", {})
+            available_margin = float(free.get("USDT", 0) or 0) if isinstance(free, dict) else 0.0
 
             return AccountInfo(
                 balances=balances,
                 total_equity=total_equity,
+                available_margin=available_margin,
+                unrealized_pnl=unrealized_pnl,
             )
 
         return self._with_retry(_fetch_balance)
@@ -393,6 +600,18 @@ class CcxtConnector(BaseExchange):
                         contract_size = float(market.get("contractSize") or 1) if market else 1.0
                     except Exception:
                         contract_size = 1.0
+                info = p.get("info") if isinstance(p.get("info"), dict) else {}
+                ts = p.get("timestamp") or info.get("cTime")
+                opened_at = None
+                if ts:
+                    try:
+                        opened_at = datetime.fromtimestamp(float(ts) / 1000).isoformat()
+                    except (TypeError, ValueError, OSError):
+                        opened_at = None
+                order_id = info.get("ordId") or p.get("orderId") or p.get("order_id")
+                if not order_id:
+                    position_id = info.get("posId") or p.get("id")
+                    order_id = str(position_id) if position_id else None
                 positions.append(Position(
                     symbol=symbol,
                     side=p.get("side", ""),
@@ -403,23 +622,68 @@ class CcxtConnector(BaseExchange):
                     leverage=int(p.get("leverage", 1) or 1),
                     liquidation_price=float(p.get("liquidationPrice", 0) or 0),
                     exchange=self.exchange_id,
+                    order_id=order_id,
+                    opened_at=opened_at,
                 ))
             return positions
 
         return self._with_retry(_fetch_positions)
 
-    def set_leverage(self, symbol: str, leverage: int) -> bool:
+    def set_leverage(self, symbol: str, leverage: int,
+                     margin_mode: Optional[str] = None) -> bool:
         def _set_leverage():
             if hasattr(self._exchange, "set_leverage"):
-                self._exchange.set_leverage(leverage, symbol)
-                logger.info(f"Leverage set to {leverage}x for {symbol}")
+                params = {}
+                if margin_mode:
+                    params["marginMode"] = margin_mode
+                self._exchange.set_leverage(leverage, symbol, params)
+                logger.info(
+                    f"Leverage set to {leverage}x ({margin_mode or 'cross'}) for {symbol}"
+                )
                 return True
             logger.warning(f"set_leverage not supported for {self.exchange_id}")
             return False
 
         try:
             return self._with_retry(_set_leverage)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"set_leverage failed for {symbol}: {describe_exchange_error(e)}")
+            return False
+
+    def set_position_mode(self, hedge: bool, symbol: Optional[str] = None) -> bool:
+        def _set():
+            if hasattr(self._exchange, "fetch_position_mode"):
+                try:
+                    current = self._exchange.fetch_position_mode(symbol)
+                    if (
+                        isinstance(current, dict)
+                        and "hedged" in current
+                        and bool(current["hedged"]) == bool(hedge)
+                    ):
+                        logger.info(
+                            f"Position mode already {'hedge' if hedge else 'net'} "
+                            f"for {self.exchange_id}"
+                        )
+                        return True
+                except Exception:
+                    pass
+            if hasattr(self._exchange, "set_position_mode"):
+                self._exchange.set_position_mode(hedge, symbol)
+                logger.info(
+                    f"Position mode set to {'hedge' if hedge else 'net'} "
+                    f"for {self.exchange_id}"
+                )
+                return True
+            logger.warning(f"set_position_mode not supported for {self.exchange_id}")
+            return False
+
+        try:
+            return self._with_retry(_set)
+        except Exception as e:
+            logger.warning(
+                f"set_position_mode failed for {self.exchange_id}: "
+                f"{describe_exchange_error(e)}"
+            )
             return False
 
     def get_markets(self) -> list:
@@ -435,15 +699,44 @@ class CcxtConnector(BaseExchange):
         except Exception:
             return False
 
-
 class ExchangeFactory:
     _instances: Dict[str, CcxtConnector] = {}
     _created_at: Dict[str, float] = {}
+    _lock = threading.RLock()
     DEFAULT_TTL_SECONDS = 1800  # 30 minutes
+    PUBLIC_TTL_SECONDS = 6 * 3600  # 6 hours
 
-    @staticmethod
-    def create_public(exchange_id: str) -> CcxtConnector:
-        return CcxtConnector(exchange_id, public_only=True)
+    @classmethod
+    def create_public(
+        cls,
+        exchange_id: str,
+        market_type: MarketType = MarketType.SPOT,
+    ) -> CcxtConnector:
+        """Return a cached public connector.
+
+        CCXT loads the exchange's full market table on the first OHLCV call
+        (``load_markets``), which takes seconds. Reusing the connector keeps
+        that table and the underlying session alive across dashboard
+        requests instead of paying the cost for every chart/backtest call.
+        """
+        key = f"public_{exchange_id}_{market_type.value}"
+        now = time.time()
+        with cls._lock:
+            cached = cls._instances.get(key)
+            if cached is not None:
+                if now - cls._created_at.get(key, 0) < cls.PUBLIC_TTL_SECONDS:
+                    return cached
+                cls._instances.pop(key, None)
+                cls._created_at.pop(key, None)
+
+            connector = CcxtConnector(
+                exchange_id,
+                market_type,
+                public_only=True,
+            )
+            cls._instances[key] = connector
+            cls._created_at[key] = now
+            return connector
 
     @classmethod
     def create(cls, exchange_id: str, market_type: MarketType = MarketType.SPOT) -> CcxtConnector:
@@ -470,43 +763,53 @@ class ExchangeFactory:
         market_type = market_type_from_config(cfg)
         key = f"config_{config_id}_{market_type.value}"
         now = time.time()
-        if key in cls._instances:
-            if now - cls._created_at.get(key, 0) < cls.DEFAULT_TTL_SECONDS:
-                return cls._instances[key]
-            del cls._instances[key]
-            del cls._created_at[key]
+        with cls._lock:
+            if key in cls._instances:
+                if now - cls._created_at.get(key, 0) < cls.DEFAULT_TTL_SECONDS:
+                    return cls._instances[key]
+                del cls._instances[key]
+                del cls._created_at[key]
 
-        cls._instances[key] = CcxtConnector(
-            exchange_id, market_type, exchange_config=cfg
-        )
-        cls._created_at[key] = now
-        return cls._instances[key]
+            cls._instances[key] = CcxtConnector(
+                exchange_id, market_type, exchange_config=cfg
+            )
+            cls._created_at[key] = now
+            return cls._instances[key]
 
     @classmethod
     def get_or_create(cls, key: str, exchange_id: str, market_type: MarketType) -> CcxtConnector:
         now = time.time()
-        if key in cls._instances:
-            age = now - cls._created_at.get(key, 0)
-            if age < cls.DEFAULT_TTL_SECONDS:
-                return cls._instances[key]
-            # TTL expired, rebuild
-            logger.info(f"Exchange connection expired for {key}, rebuilding...")
-            del cls._instances[key]
-            del cls._created_at[key]
+        with cls._lock:
+            if key in cls._instances:
+                age = now - cls._created_at.get(key, 0)
+                if age < cls.DEFAULT_TTL_SECONDS:
+                    return cls._instances[key]
+                # TTL expired, rebuild
+                logger.info(f"Exchange connection expired for {key}, rebuilding...")
+                del cls._instances[key]
+                del cls._created_at[key]
 
-        cls._instances[key] = CcxtConnector(exchange_id, market_type)
-        cls._created_at[key] = now
-        return cls._instances[key]
+            cls._instances[key] = CcxtConnector(exchange_id, market_type)
+            cls._created_at[key] = now
+            return cls._instances[key]
 
     @classmethod
     def reset_config(cls, config_id: str) -> None:
         """Remove cached connectors created from a saved exchange config."""
-        for key in list(cls._instances.keys()):
-            if key.startswith(f"config_{config_id}_"):
-                cls._instances.pop(key, None)
-                cls._created_at.pop(key, None)
+        with cls._lock:
+            for key in list(cls._instances.keys()):
+                if key.startswith(f"config_{config_id}_"):
+                    cls._instances.pop(key, None)
+                    cls._created_at.pop(key, None)
 
     @classmethod
     def reset(cls):
-        cls._instances.clear()
-        cls._created_at.clear()
+        with cls._lock:
+            instances = list(cls._instances.values())
+            cls._instances.clear()
+            cls._created_at.clear()
+        for connector in instances:
+            try:
+                connector.exchange.close()
+            except Exception:
+                pass

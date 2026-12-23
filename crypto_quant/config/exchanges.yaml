@@ -28,7 +28,7 @@ exchanges:
     sandbox: false
 
 trading:
-  default_exchange: "binance"
+  default_exchange: "okx"
   default_symbol: "BTC/USDT"
   timeframe: "1h"
   order_type: "limit"

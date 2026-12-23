@@ -80,6 +80,11 @@
           <Icons name="info" :size="14" />
           暂无可用的沙盒配置，请先在「交易所配置」中添加沙盒/模拟盘配置。
         </p>
+        <p v-else-if="selectedConfig" class="hint">
+          <Icons name="info" :size="14" />
+          使用交易所配置：{{ selectedConfig.market_type === 'swap' ? `${selectedConfig.leverage ?? 1}x ${selectedConfig.margin_mode === 'isolated' ? '逐仓' : '全仓'} · ${selectedConfig.position_mode === 'hedge' ? '双向持仓' : '单向持仓'}` : '现货（无杠杆）' }}
+          · 默认{{ selectedConfig.default_order_type === 'limit' ? '限价单' : '市价单' }}
+        </p>
 
         <div v-if="Object.keys(currentStrategyParams).length" class="params-block">
           <div class="params-head">
@@ -189,6 +194,18 @@
             <dt>成交模式</dt>
             <dd>{{ tradeModeLabel }}</dd>
           </div>
+          <div v-if="status.leverage" class="detail-row">
+            <dt>杠杆 / 保证金</dt>
+            <dd class="mono">{{ status.leverage }}x · {{ status.margin_mode === 'isolated' ? '逐仓' : '全仓' }}</dd>
+          </div>
+          <div v-if="status.position_mode" class="detail-row">
+            <dt>持仓模式</dt>
+            <dd>{{ status.position_mode === 'hedge' ? '双向持仓' : '单向持仓' }}</dd>
+          </div>
+          <div v-if="status.default_order_type" class="detail-row">
+            <dt>默认下单</dt>
+            <dd>{{ status.default_order_type === 'limit' ? '限价单' : '市价单' }}</dd>
+          </div>
           <div class="detail-row">
             <dt>启动时间</dt>
             <dd class="mono">{{ formatTime(status.started_at) }}</dd>
@@ -231,29 +248,35 @@
           <MetricCard label="持仓方向" :value="positionLabel" :tone="positionTone" />
           <MetricCard
             :label="positionAsset ? `持仓数量 (${positionAsset})` : '持仓数量'"
-            :value="Number(status.position?.size || 0)"
+            :value="Number(activePosition?.size || 0)"
           />
           <MetricCard
             label="持仓均价"
-            :value="status.position?.entry_price ?? null"
+            :value="activePosition?.entry_price ?? null"
             type="currency"
           />
           <MetricCard
             label="当前权益"
-            :value="status.account?.total_equity ?? null"
+            :value="summary?.account?.total_equity ?? status.account?.total_equity ?? null"
             type="currency"
           />
           <MetricCard
             label="未实现盈亏"
-            :value="status.position?.unrealized_pnl ?? 0"
+            :value="summary?.account?.unrealized_pnl ?? activePosition?.unrealized_pnl ?? 0"
             type="currency"
-            :tone="signTone(Number(status.position?.unrealized_pnl || 0))"
+            :tone="signTone(Number(summary?.account?.unrealized_pnl ?? activePosition?.unrealized_pnl ?? 0))"
           />
           <MetricCard
             label="当日盈亏"
-            :value="Number(status.risk?.daily_pnl || 0)"
+            :value="summary?.account?.today_pnl ?? Number(status.risk?.daily_pnl || 0)"
             type="currency"
-            :tone="signTone(Number(status.risk?.daily_pnl || 0))"
+            :tone="signTone(Number(summary?.account?.today_pnl ?? status.risk?.daily_pnl ?? 0))"
+          />
+          <MetricCard
+            label="手续费"
+            :value="summary?.metrics?.fees ?? 0"
+            type="currency"
+            hint="已成交累计手续费"
           />
           <MetricCard label="成交笔数" :value="totalTrades" />
         </div>
@@ -281,9 +304,13 @@
                 <th>时间</th>
                 <th>交易所</th>
                 <th>方向</th>
+                <th>开平</th>
                 <th>交易对</th>
                 <th class="num">成交价</th>
                 <th class="num">数量</th>
+                <th class="num">手续费</th>
+                <th class="num">盈亏</th>
+                <th>持仓时间</th>
                 <th>模式</th>
                 <th>状态</th>
                 <th>原因</th>
@@ -296,6 +323,15 @@
                 <td>
                   <span class="side-badge" :class="t.side">{{ t.side.toUpperCase() }}</span>
                 </td>
+                <td>
+                  <span
+                    class="badge"
+                    :class="t.action === 'close' ? 'badge-close' : t.action === 'open' ? 'badge-open' : 'badge-neutral'"
+                    :title="actionTitle(t)"
+                  >
+                    {{ actionLabel(t) }}
+                  </span>
+                </td>
                 <td class="font-mono">{{ t.symbol }}</td>
                 <td class="font-mono num">${{ formatNumber(t.price) }}</td>
                 <td class="font-mono num">
@@ -303,6 +339,17 @@
                   <span v-if="t.contracts != null" class="trade-contracts">
                     {{ formatNumber(t.contracts) }} 张
                   </span>
+                </td>
+                <td class="font-mono num">{{ t.fee != null ? '$' + formatNumber(t.fee) : '--' }}</td>
+                <td class="font-mono num" :class="pnlToneClass(t)">
+                  {{ formatTradePnl(t) }}
+                </td>
+                <td
+                  class="holding-cell"
+                  :class="{ 'is-current': currentPositionOrder?.id === t.id }"
+                  :title="tradeHoldingTitle(t)"
+                >
+                  {{ tradeHoldingDuration(t) }}
                 </td>
                 <td><span class="badge badge-neutral">{{ tradeRecordModeLabel(t.mode) }}</span></td>
                 <td>
@@ -342,8 +389,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import MetricCard from '@components/MetricCard.vue';
 import Icons from '@components/Icons.vue';
-import { exchangeApi, tradingApi } from '@shared/api';
+import { dashboardApi, exchangeApi, tradingApi } from '@shared/api';
 import type {
+  DashboardSummary,
   ExchangeConfig,
   TradingHistoryData,
   TradingStatusData,
@@ -356,6 +404,7 @@ import {
   tradeStatusClass,
   tradeStatusLabel,
 } from '@shared/tradeDisplay';
+import { formatHoldingDuration } from '@shared/duration';
 
 const { success, error: showError } = useToast();
 
@@ -414,6 +463,7 @@ function saveForm() {
 const configs = ref<ExchangeConfig[]>([]);
 const strategies = ref<TradingStrategyInfo[]>([]);
 const status = ref<TradingStatusData | null>(null);
+const summary = ref<DashboardSummary | null>(null);
 const historyTrades = ref<TradingTrade[]>([]);
 const historyTotal = ref(0);
 const historyLoading = ref(false);
@@ -430,24 +480,88 @@ const form = ref({
 });
 
 const sandboxConfigs = computed(() => configs.value.filter(c => c.sandbox === true));
+const selectedConfig = computed(() => configs.value.find(c => c.id === form.value.config_id) ?? null);
 const running = computed(() => Boolean(status.value?.running));
 const currentStrategy = computed(() => strategies.value.find(s => s.id === form.value.strategy));
 const currentStrategyParams = computed(() => currentStrategy.value?.params ?? {});
-const positionAsset = computed(() => baseAsset(status.value?.symbol ?? ''));
+
+// Prefer the live OKX account position when the engine is stopped; the
+// engine's in-memory position only exists while it is running.
+const activePosition = computed(() => {
+  const enginePos = status.value?.position;
+  if (running.value && enginePos?.side && Number(enginePos.size || 0) > 0) {
+    return enginePos;
+  }
+  const accountPositions = summary.value?.positions ?? [];
+  if (!accountPositions.length) return enginePos;
+  const symbol = status.value?.symbol || form.value.symbol;
+  const match = accountPositions.find(p => p.symbol === symbol || p.symbol.startsWith(symbol));
+  const chosen = match ?? accountPositions[0];
+  return {
+    side: chosen.side,
+    size: chosen.size,
+    entry_price: chosen.entry_price,
+    mark_price: chosen.mark_price,
+    unrealized_pnl: chosen.unrealized_pnl,
+    unrealized_pnl_pct: chosen.unrealized_pnl_pct,
+    position_value: chosen.position_value,
+    leverage: chosen.leverage,
+    order_id: chosen.order_id,
+    opened_at: chosen.opened_at,
+  };
+});
+
+const activeSymbol = computed(
+  () => status.value?.symbol || (summary.value?.positions ?? [])[0]?.symbol || form.value.symbol,
+);
+const positionAsset = computed(() => baseAsset(activeSymbol.value));
 
 const positionLabel = computed(() => {
-  const side = status.value?.position?.side;
+  const side = activePosition.value?.side;
   if (side === 'long') return '多';
   if (side === 'short') return '空';
   return '空仓';
 });
 
 const positionTone = computed<'positive' | 'negative' | 'default'>(() => {
-  const side = status.value?.position?.side;
+  const side = activePosition.value?.side;
   if (side === 'long') return 'positive';
   if (side === 'short') return 'negative';
   return 'default';
 });
+
+// Ticks every second so the holding duration stays live between polls.
+const nowTick = ref(Date.now());
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+const currentPositionOrder = computed<TradingTrade | null>(() => {
+  const pos = activePosition.value;
+  if (!pos || !pos.side || Number(pos.size || 0) <= 0) return null;
+  const posSymbol = activeSymbol.value;
+  const openedMs = pos.opened_at ? new Date(pos.opened_at).getTime() : NaN;
+  return (
+    trades.value.find(t => {
+      const sameSymbol =
+        !posSymbol ||
+        t.symbol === posSymbol ||
+        t.symbol.startsWith(posSymbol) ||
+        posSymbol.startsWith(t.symbol);
+      if (!sameSymbol || t.action !== 'open') return false;
+      if (pos.order_id && t.order_id && t.order_id === pos.order_id) return true;
+      return !Number.isNaN(openedMs) && Math.abs(new Date(t.time).getTime() - openedMs) < 1000;
+    }) ?? null
+  );
+});
+
+function tradeHoldingDuration(trade: TradingTrade): string {
+  if (currentPositionOrder.value?.id !== trade.id) return '--';
+  return formatHoldingDuration(activePosition.value?.opened_at || trade.time, nowTick.value) ?? '--';
+}
+
+function tradeHoldingTitle(trade: TradingTrade): string {
+  if (currentPositionOrder.value?.id !== trade.id) return '';
+  return `当前持仓自 ${formatTime(activePosition.value?.opened_at || trade.time)} 开出`;
+}
 
 const statusStrategyName = computed(() => {
   const s = status.value;
@@ -484,18 +598,14 @@ const lastUpdatedText = computed(() => {
 });
 
 const trades = computed<TradingTrade[]>(() => {
-  const persisted = historyTrades.value;
-  const live = status.value?.trades ?? [];
-  if (!live.length) return persisted;
-  if (!persisted.length) return live;
-  const seen = new Set(persisted.map(t => t.id));
-  const merged = [...live.filter(t => !seen.has(t.id)), ...persisted];
-  merged.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-  return merged;
+  const accountTrades = summary.value?.trades ?? [];
+  if (accountTrades.length) return accountTrades;
+  return historyTrades.value;
 });
 
 const totalTrades = computed(() =>
   Math.max(
+    Number(summary.value?.metrics?.total_trades || 0),
     historyTotal.value,
     trades.value.length,
     Number(status.value?.trade_history_count || 0),
@@ -521,7 +631,8 @@ function signTone(value: number): 'positive' | 'negative' | 'default' {
 }
 
 function formatNumber(num: number | null | undefined): string {
-  return num != null ? num.toLocaleString('en-US') : '--';
+  if (num == null) return '--';
+  return num.toLocaleString('en-US', { maximumFractionDigits: 8 });
 }
 
 function baseAsset(symbol: string): string {
@@ -531,6 +642,31 @@ function baseAsset(symbol: string): string {
 function formatTradeAmount(trade: TradingTrade): string {
   const unit = baseAsset(trade.symbol);
   return unit ? `${formatNumber(trade.amount)} ${unit}` : formatNumber(trade.amount);
+}
+
+function actionLabel(trade: TradingTrade): string {
+  if (trade.action === 'close') return '平仓';
+  if (trade.action === 'open') return '开仓';
+  return '-';
+}
+
+function actionTitle(trade: TradingTrade): string {
+  if (trade.action === 'close') return '减仓成交（含已实现盈亏）';
+  if (trade.action === 'open') return '加仓成交';
+  return '未知（历史数据无开平标记）';
+}
+
+function pnlToneClass(trade: TradingTrade): string {
+  if (trade.pnl == null || trade.pnl === 0) return '';
+  return trade.pnl > 0 ? 'positive' : 'negative';
+}
+
+function formatTradePnl(trade: TradingTrade): string {
+  if (trade.pnl == null) return '--';
+  if (trade.pnl === 0) return '-';
+  const sign = trade.pnl > 0 ? '+' : '';
+  const pct = trade.pnl_pct != null ? ` (${sign}${formatNumber(trade.pnl_pct)}%)` : '';
+  return `${sign}${formatNumber(trade.pnl)}${pct}`;
 }
 
 function formatTime(value?: string | null): string {
@@ -581,15 +717,17 @@ function applyStrategyDefaults() {
 async function loadInitial() {
   loading.value = true;
   try {
-    const [cfgList, strategyList, current, history] = await Promise.all([
+    const [cfgList, strategyList, current, history, accountSummary] = await Promise.all([
       exchangeApi.listExchanges(abortController.signal),
       tradingApi.getStrategies(abortController.signal),
       tradingApi.getStatus(abortController.signal),
       tradingApi.getHistory({ limit: HISTORY_PAGE_SIZE, offset: 0 }, abortController.signal).catch(() => null),
+      dashboardApi.getSummary(abortController.signal).catch(() => null),
     ]);
     configs.value = cfgList || [];
     strategies.value = strategyList || [];
     status.value = current;
+    summary.value = accountSummary;
     applyHistoryPage(history, 'reset');
     lastUpdated.value = new Date();
 
@@ -629,11 +767,13 @@ async function loadInitial() {
 
 async function refreshStatus(options: { silent?: boolean } = {}) {
   try {
-    const [nextStatus, history] = await Promise.all([
+    const [nextStatus, history, accountSummary] = await Promise.all([
       tradingApi.getStatus(abortController.signal),
       tradingApi.getHistory({ limit: HISTORY_PAGE_SIZE, offset: 0 }, abortController.signal).catch(() => null),
+      dashboardApi.getSummary(abortController.signal).catch(() => null),
     ]);
     status.value = nextStatus;
+    if (accountSummary) summary.value = accountSummary;
     applyHistoryPage(history, historyTrades.value.length ? 'merge' : 'reset');
     lastUpdated.value = new Date();
   } catch (e: unknown) {
@@ -697,6 +837,13 @@ async function stopTrading() {
 onMounted(async () => {
   await loadInitial();
   pollTimer = setInterval(() => refreshStatus({ silent: true }), 3000);
+  tickTimer = setInterval(() => {
+    nowTick.value = Date.now();
+  }, 1000);
+});
+
+onUnmounted(() => {
+  if (tickTimer) clearInterval(tickTimer);
 });
 </script>
 
@@ -1216,6 +1363,19 @@ onMounted(async () => {
   color: var(--text-muted);
 }
 
+.trades-table td.holding-cell {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.trades-table td.holding-cell.is-current {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
 .trades-table td.exchange-cell {
   font-size: 12px;
   color: var(--text-muted);
@@ -1279,6 +1439,18 @@ onMounted(async () => {
   background: var(--color-danger-subtle);
   color: var(--color-danger);
   border: 1px solid rgba(248, 81, 73, 0.22);
+}
+
+.badge-open {
+  background: var(--color-info-subtle);
+  color: var(--color-info);
+  border: 1px solid rgba(88, 166, 255, 0.22);
+}
+
+.badge-close {
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
+  border: 1px solid rgba(210, 153, 34, 0.22);
 }
 
 .trades-empty {

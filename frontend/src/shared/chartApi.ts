@@ -1,9 +1,15 @@
 import axios from 'axios'
+import { token } from './api'
 
 const apiClient = axios.create({
   baseURL: '/api/v1',
   timeout: 30000,
   headers: { 'Content-Type': 'application/json' },
+})
+
+apiClient.interceptors.request.use(config => {
+  if (token.value) config.headers.Authorization = 'Bearer ' + token.value
+  return config
 })
 
 // Retry a transient connection failure once, without re-running response interceptors.
@@ -68,7 +74,18 @@ export const chartApi = {
     strategy_id?: string
     days?: number
     capital?: number
+    params?: string
   }, signal?: AbortSignal) => apiClient.get('/charts/monthly_heatmap', { params, signal }),
+
+  getAccountMonthly: (params?: {
+    config_id?: string
+    days?: number
+  }, signal?: AbortSignal) => apiClient.get('/charts/account_monthly', { params, signal }),
+
+  getAccountRisk: (params?: {
+    config_id?: string
+    days?: number
+  }, signal?: AbortSignal) => apiClient.get('/charts/account_risk', { params, signal }),
 
   getPnlDistribution: (params?: {
     strategy_id?: string
@@ -98,12 +115,14 @@ export const chartApi = {
     strategy_id?: string
     days?: number
     capital?: number
+    params?: string
   }, signal?: AbortSignal) => apiClient.get('/charts/risk', { params, signal }),
 
   getBundle: (params?: {
     strategy_id?: string
     days?: number
     capital?: number
+    params?: string
   }, signal?: AbortSignal) => apiClient.get('/charts/bundle', { params, signal }),
 }
 

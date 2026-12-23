@@ -7,6 +7,7 @@ import pandas as pd
 from exchange.base import OHLCV, MarketType
 from exchange.ccxt_connector import ExchangeFactory
 from data.storage import DataStorage
+from config.constants import TradingConstants
 from utils.logger import logger
 
 
@@ -24,8 +25,10 @@ class DataManager:
     def is_healthy(self) -> bool:
         """Check if data source is accessible."""
         try:
-            connector = ExchangeFactory.create("binance", MarketType.SPOT)
-            connector.get_ticker("BTC/USDT")
+            connector = ExchangeFactory.create_public(
+                TradingConstants.DEFAULT_EXCHANGE, MarketType.SPOT
+            )
+            connector.get_ticker(TradingConstants.DEFAULT_SYMBOL)
             self._last_error = None
             return True
         except Exception as e:
@@ -40,6 +43,24 @@ class DataManager:
         if config_id:
             return ExchangeFactory.create_from_config(config_id)
         return ExchangeFactory.create(exchange_id, market_type)
+
+    @staticmethod
+    def _create_market_connector(exchange_id: str, market_type: MarketType,
+                                 config_id: Optional[str] = None):
+        """Create a connector for public market data.
+
+        Public OHLCV endpoints do not need credentials, so prefer the shared
+        public connector. This keeps live quotes working even when the private
+        API key is expired, IP-restricted or lacks permissions. Fall back to
+        the configured connector only if the public endpoint is unavailable.
+        """
+        try:
+            return ExchangeFactory.create_public(exchange_id, market_type)
+        except Exception as e:
+            logger.warning(f"Public market connector unavailable for {exchange_id}: {e}")
+            if config_id:
+                return ExchangeFactory.create_from_config(config_id)
+            return ExchangeFactory.create(exchange_id, market_type)
 
     def fetch_and_store(self, exchange_id: str, symbol: str, timeframe: str = "1h",
                         limit: int = 500, market_type: MarketType = MarketType.SPOT,
@@ -104,9 +125,17 @@ class DataManager:
 
     def get_latest_candles(self, exchange_id: str, symbol: str, timeframe: str = "1h",
                            limit: int = 100, market_type: MarketType = MarketType.SPOT,
-                           config_id: Optional[str] = None) -> pd.DataFrame:
+                           config_id: Optional[str] = None,
+                           allow_stale_fallback: bool = False) -> pd.DataFrame:
+        """Fetch the latest candles from the exchange.
+
+        By default a failed fetch returns an empty frame instead of silently
+        falling back to cached history: trading on stale prices is more
+        dangerous than skipping a tick. Callers that only render charts may
+        opt into ``allow_stale_fallback=True``.
+        """
         try:
-            connector = self._create_connector(exchange_id, market_type, config_id)
+            connector = self._create_market_connector(exchange_id, market_type, config_id)
             candles = connector.get_ohlcv(symbol, timeframe, limit)
             self._last_error = None
             return self._candles_to_dataframe(candles)
@@ -115,15 +144,22 @@ class DataManager:
             self._last_error = e
             self._last_error_time = datetime.now()
             logger.warning(f"Network error fetching latest candles for {symbol}: {e}")
-            try:
-                return self.storage.load_ohlcv(exchange_id, symbol, timeframe)
-            except Exception:
-                return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+            if allow_stale_fallback:
+                try:
+                    return self.storage.load_ohlcv(exchange_id, symbol, timeframe)
+                except Exception:
+                    pass
+            return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
 
         except Exception as e:
             self._last_error = e
             self._last_error_time = datetime.now()
             logger.error(f"Error in get_latest_candles for {symbol}: {e}")
+            if allow_stale_fallback:
+                try:
+                    return self.storage.load_ohlcv(exchange_id, symbol, timeframe)
+                except Exception:
+                    pass
             return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
 
     @staticmethod
